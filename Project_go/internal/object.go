@@ -1,4 +1,7 @@
-// Functions/folder.go:フォルダリストハンドラ:Functions/folder.go
+// object.go
+//
+// その他のファイルやフォルダーのオブジェクトをまとめて処理
+//
 
 package internal
 
@@ -98,8 +101,10 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 		var fullPath string
 		pathParts := strings.Split(requestedPath, string(os.PathSeparator))
 		firstFolder := pathParts[0]
+		log.Printf("Object: ルートパス以外のリクエスト処理 リクエストパス: '%s'", requestedPath)
 
 		if resolvedPath, ok := resolvedFolders[firstFolder]; ok {
+			log.Printf("Object: ルートパス以外のリクエスト処理 ルートパス: '%s'", resolvedPath)
 			fullPath = resolvedPath
 			if len(pathParts) > 1 {
 				subPath := filepath.Join(pathParts[1:]...)
@@ -151,17 +156,16 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 					}
 				} else if errAlias == nil {
 					// エイリアスファイルのときは、エイリアス先にリダイレクトする
-					log.Printf("Object: エイリアスファイル!! '%s'", resolvedAlias)
+					log.Printf("Object: エイリアスファイルの処理 リクエスト: '%s'", fullPath)
+					log.Printf("Object: エイリアスファイルの処理 オリジナル: '%s'", resolvedAlias)
 					for _, prefix := range config.Folders {
 						if strings.HasPrefix(resolvedAlias, prefix) {
+							//エイリアスのオリジナルが公開可能なパスの中にあるとき
 							linkPath := resolvedAlias[len(prefix)+1:]+"/" // 一致した部分を削除して返す
-							parts := strings.Split(linkPath, "/")
-							for i := 2; i < len(parts); i++ {
-								if parts[i] != "" {
-									linkPath = "../" + linkPath // 有効なフォルダー階層の分だけ../に戻るようにする
-								}
-							}
-							log.Printf("Object: 編集されたパス '%s'", linkPath)
+							partsRoot	 := strings.Split(resolvedPath, string(os.PathSeparator))
+							partsRequest := strings.Split(fullPath, string(os.PathSeparator))
+							linkPath = strings.Repeat("../", len(partsRequest) -len(partsRoot) -1 ) + linkPath // 有効なフォルダー階層の分だけ../に戻るようにする（もうちょっとなんとかしたいけど…）
+							log.Printf("Object: エイリアスファイルの処理 リダイレクト: '%s'", linkPath)
 							http.Redirect(w, r, linkPath, http.StatusSeeOther) // 301リダイレクトする
 							return 
 						}
@@ -172,43 +176,6 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 					w.WriteHeader(http.StatusInternalServerError)
 					err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
 					return
-//				} else if strings.HasSuffix(fullPath, ".md") {
-//					// mdファイルのとき
-//					// 1. ファイルの読み込み
-//					mdBytes, err := ioutil.ReadFile(fullPath)
-//					if err != nil {
-//						// ファイルが見つからない、または読み込めない場合
-//						log.Printf("Object: ファイルの読み込みに失敗しました: '%s' %v", fullPath, err)
-//						w.Header().Set("Content-Type", "text/html; charset=utf-8")
-//						w.WriteHeader(http.StatusInternalServerError)
-//						err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
-//						return
-//					}
-//					// 2. MarkdownをHTMLに変換
-//					log.Printf("Object: MDのHTML化: '%s'", fullPath)
-//					htmlContent := MarkdownToHTML(string(mdBytes))		
-//					// 3. レスポンスとしてクライアントに送り返す			
-//					// Content-Typeヘッダーを設定
-//					w.Header().Set("Content-Type", "text/html; charset=utf-8")				
-//					// シンプルなHTMLテンプレートを作成して、変換したコンテンツを挿入
-//					fullHTML := fmt.Sprintf(`
-//<!DOCTYPE html>
-//<html>
-//<head>
-//    <meta charset="UTF-8">
-//    <title>%s Rendered</title>
-//</head>
-//<body>
-//%s
-//<div>
-//<a href="./">フォルダーに戻る</a>
-//</div>
-//</body>
-//</html>`, fullPath, htmlContent)
-//					// HTMLを書き込む
-//					w.WriteHeader(http.StatusOK)
-//					w.Write([]byte(fullHTML))
-//					log.Printf("Object: HTML化したMDの送信: '%s'", fullPath)
 				} else {
 					log.Printf("Object: ファイルの送信: '%s'", fullPath)
 					http.ServeFile(w, r, fullPath)
@@ -348,15 +315,21 @@ func getEntryPath(basePath, entryName string, isMovie, isImage bool) string {
 
 // エイリアス情報の取り出し
 func resolveAlias(path string) (string, error) {
+
+	log.Printf("Object: エイリアスファイルパス: '%s'", path)
+
 	cmd := exec.Command("./Libraries/resolveAlias", path) //自作コマンド
-	var out, stderr bytes.Buffer
-	cmd.Stdout = &out
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-
-	err := cmd.Run()
+	err := cmd.Run() //実行
+	
 	if err != nil {
-		return "", fmt.Errorf("Error: %s", strings.TrimSpace(stderr.String()))
+		log.Printf("Object: エイリアス解決エラー: %s", strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("Object: Error: %s", strings.TrimSpace(stderr.String()))
 	}
+	originPath := strings.TrimSpace(stdout.String())
 
-	return strings.TrimSpace(out.String()), nil
+	log.Printf("Object: エイリアス解決パス: '%s'", originPath)
+	return originPath, nil
 }

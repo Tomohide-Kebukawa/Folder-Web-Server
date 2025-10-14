@@ -1,6 +1,6 @@
-// Functions/common.go:共通関数と構造体:Functions/common.go
+// common.go
 //
-// 変数定義はここでまとめてする
+// 共通関数と共通構造体はここでまとめてする
 //
 
 package internal
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"mime"
 )
+
+//==================== 共通構造体 ====================//
 
 // ServerConfigはsettings.jsonの構造を定義します。
 type ServerConfig struct {
@@ -37,7 +39,7 @@ type WS_FileEntry struct {
 	WS_Name			string
 	WS_Link			string
 	WS_Size			string
-	WS_LastMod			string
+	WS_LastMod		string
 	WS_IsDirectory	bool
 	WS_IsMovie		bool
 	WS_IsImage		bool
@@ -76,6 +78,9 @@ type VideoTemplateData struct {
 	WS_Link		string
 	WS_BaseURL	template.URL
 }
+
+
+//==================== 共通関数 ====================//
 
 // getRequestedPathはセキュリティ上の問題を防止するために、リクエストされたパスを正規化します。
 func getRequestedPath(r *http.Request) string {

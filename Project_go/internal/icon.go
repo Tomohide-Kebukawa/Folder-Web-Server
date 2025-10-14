@@ -1,4 +1,7 @@
-// Functions/common.go:共通関数と構造体:Functions/common.go
+// icon.go
+//
+// MacのFinderでファイル／フォルダーに設定したアイコンをリクエストに応じて返す
+//
 
 package internal
 

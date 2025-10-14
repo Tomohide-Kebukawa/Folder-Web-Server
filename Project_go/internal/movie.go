@@ -1,4 +1,7 @@
-// Functions/movie.go:動画プレイヤーハンドラ:Functions/movie.go
+// movie.go
+//
+// 動画ファイルがリクエストされたときは動画プレイヤーで再生
+//
 
 package internal
 
@@ -11,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
 
 	"fmt"
 	"io"

@@ -1,4 +1,7 @@
-// Functions/markdown.go:画像ビューアハンドラ:Functions/image.go
+// markdown.go
+//
+// MarkdownフォーマットのファイルがリクエストされたときはHTMLにパースして返す
+//
 
 package internal
 

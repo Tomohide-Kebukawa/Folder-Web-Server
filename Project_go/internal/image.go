@@ -1,4 +1,7 @@
-// Functions/image.go:画像ビューアハンドラ:Functions/image.go
+// image.go
+//
+// 画像ファイルがリクエストされたときは画像ビューアーを表示
+//
 
 package internal
 
@@ -18,7 +21,6 @@ import (
 
 	"strconv"
 	"github.com/google/uuid"
-
 )
 
 
