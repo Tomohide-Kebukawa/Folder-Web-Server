@@ -55,12 +55,19 @@
 <body>
     <div class="video-container">
         <div class="title-bar">{{.WS_Title}}</div>
-        <video controls autoplay>
-            <source src="{{.WS_Link}}" type="video/mp4">
+        <video controls autoplay muted playsinline loop>
+            <source src="{{.WS_Link}}" type="video/mp4" >
             お使いのブラウザは動画タグをサポートしていません。
         </video>
     </div>
-    <a href="{{.WS_BaseURL}}" class="back-link">← フォルダに戻る</a>
+    <a href="./#{{.WS_Title}}" class="back-link">← フォルダに戻る</a>
+    <script>
+        // ウィンドウが閉じられる直前にWebサーバーに通知
+        window.addEventListener('beforeunload', function(event) {
+            const url = '.?action=exitPage';
+            navigator.sendBeacon(url, null); // navigator.sendBeacon() を使用してGETリクエストを送信
+        });
+    </script>
 </body>
 </html>
 

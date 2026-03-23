@@ -44,6 +44,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("imageR2Lテンプレートファイルのパースに失敗しました: %v", err)
 	}
+	imageU2DTmpl, err := template.ParseFiles(config.Config.Templates["imageU2D"])
+	if err != nil {
+		log.Fatalf("imageU2Dテンプレートファイルのパースに失敗しました: %v", err)
+	}
 	image360vrTmpl, err := template.ParseFiles(config.Config.Templates["image360VR"])
 	if err != nil {
 		log.Fatalf("image360VRテンプレートファイルのパースに失敗しました: %v", err)
@@ -58,7 +62,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("mdテンプレートファイルのパースに失敗しました: %v", err)
 	}
-	err404Tmpl, err := template.ParseFiles("./templates/404.html")
+	err404Tmpl, err := template.ParseFiles(config.Config.Templates["404"])
 	if err != nil {
 		log.Fatalf("404テンプレートファイルのパースに失敗しました: %v", err)
 	}
@@ -79,7 +83,7 @@ func main() {
 
 		// .image.htmlで終わるリクエストはimage.goのハンドラにリダイレクト
 		if strings.HasSuffix(requestedPath, ".image.html") {
-			internal.HandleImageRequest(resolvedFolders, &config, imageTmpl, imageR2LTmpl, image360vrTmpl, err404Tmpl)(w, r)
+			internal.HandleImageRequest(resolvedFolders, &config, imageTmpl, imageR2LTmpl, imageU2DTmpl, image360vrTmpl, err404Tmpl)(w, r)
 			return
 		}
 

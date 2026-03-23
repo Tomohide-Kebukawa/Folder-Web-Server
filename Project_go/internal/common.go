@@ -52,6 +52,8 @@ type FolderData struct {
 	WS_Link			string
 	WS_ParentPath	string
 	WS_Objects		[]WS_FileEntry
+	WS_OptionType	string
+	WS_OptionName	string
 }
 
 // ImageDataは画像表示テンプレートに渡されるデータを定義します。

@@ -3,6 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="apple-touch-icon" href="">
+    <link rel="shortcut icon" href="">
+    <link rel="icon" type="image/png" href="">
+    
     <title>{{.WS_Title}}</title>
     <style>
         body, html {
@@ -86,6 +95,9 @@
             transition: opacity 0.5s ease-in-out;
             opacity: 1;
         }
+        .header a {
+            color: white;            
+        }
 
         .hidden {
             opacity: 0;
@@ -95,12 +107,13 @@
 </head>
 <body>
     <div class="header">
-        <h1>{{.WS_Title}}</h1>
+        <h1><span id="title">{{.WS_Title}}</span></h1>
+        <a id="return" href="./#{{.WS_Title}}">戻る</a>
     </div>
 
     <div class="scroll-container" id="scrollContainer">
         {{range .WS_ImagePaths}}
-        <div class="image-slide">
+        <div id="{{.}}" class="image-slide">
             <img src="{{.}}" alt="Image">
         </div>
         {{end}}
@@ -182,6 +195,7 @@
                 }
             });
 
+            // 前の画像へ戻る（左へスクロール）
             prevButton.addEventListener('click', () => {
                 const scrollLeft = scrollContainer.scrollLeft;
                 const containerWidth = scrollContainer.offsetWidth;
@@ -194,6 +208,7 @@
                 showUI();
             });
 
+            // 次の画像へ進む（右へスクロール）
             nextButton.addEventListener('click', () => {
                 const scrollLeft = scrollContainer.scrollLeft;
                 const containerWidth = scrollContainer.offsetWidth;
@@ -214,6 +229,11 @@
 
                 prevButton.style.display = (currentImageIndex > 0) ? 'block' : 'none';
                 nextButton.style.display = (currentImageIndex < images.length - 1) ? 'block' : 'none';
+                
+                // タイトルの書き換え
+                document.getElementById("title").innerHTML="<span id=\"title\">"+images[currentImageIndex].id+"</span>"
+                // リンクの書き換え
+                document.getElementById("return").setAttribute('href', "./#"+images[currentImageIndex].id)
             };
 
             scrollContainer.addEventListener('scroll', updateButtons);

@@ -91,6 +91,9 @@
             transition: opacity 0.5s ease-in-out;
             opacity: 1;
         }
+        .header a {
+            color: white;            
+        }
 
         .hidden {
             opacity: 0;
@@ -100,12 +103,13 @@
 </head>
 <body>
     <div class="header">
-        <h1>{{.WS_Title}}</h1>
+        <h1><span id="title">{{.WS_Title}}</span></h1>
+        <a id="return" href="./#{{.WS_Title}}">戻る</a>
     </div>
 
     <div class="scroll-container" id="scrollContainer">
         {{range .WS_ImagePaths}}
-        <div class="image-slide">
+        <div id="{{.}}" class="image-slide">
             <img src="{{.}}" alt="Image">
         </div>
         {{end}}
@@ -225,7 +229,12 @@
                 prevButton.style.display = (currentImageIndex === 0) ? 'none' : 'block';
                 // nextButtonは「左端」で非表示
                 nextButton.style.display = (currentImageIndex === images.length - 1) ? 'none' : 'block';
-            };
+                
+                // タイトルの書き換え
+                document.getElementById("title").innerHTML="<span id=\"title\">"+images[currentImageIndex].id+"</span>"
+                // リンクの書き換え
+                document.getElementById("return").setAttribute('href', "./#"+images[currentImageIndex].id)
+           };
 
             scrollContainer.addEventListener('scroll', updateButtons);
             window.addEventListener('resize', updateButtons);

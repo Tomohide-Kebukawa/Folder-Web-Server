@@ -21,7 +21,12 @@ import (
 	"os/exec"	//エイリアス判定用
 )
 
-// ResolvedFoldersを初期化するためのヘルパー関数
+
+//==============================================================================================================//
+// 関数：ResolveFolders
+//
+// 初期化するためのヘルパー関数
+//==============================================================================================================//
 func ResolveFolders(folders []string) map[string]string {
 	resolved := make(map[string]string)
 	for _, folder := range folders {
@@ -36,14 +41,18 @@ func ResolveFolders(folders []string) map[string]string {
 	return resolved
 }
 
-// isIgnoredは指定されたファイル名が無視リストに含まれているかどうかをチェックします。
+//==============================================================================================================//
+// 関数：isIgnored
+//
+// 指定されたファイル名が無視リストに含まれているかどうかをチェックします。
+//==============================================================================================================//
 func isIgnored(name string, ignores []string) (bool, string) {
-	if name == "__option_R2L__" {
+	if name == "__option__" {
 		return true, "オプションファイル"
 	}
-	if name == "__option_360VR__" {
-		return true, "オプションファイル"
-	}
+//	if name == "__option_360VR__" {
+//		return true, "オプションファイル"
+//	}
 	for _, pattern := range ignores {
 		if matched, err := regexp.MatchString(pattern, name); err == nil && matched {
 			return true, fmt.Sprintf("パターン '%s' に一致しました", pattern)
@@ -55,7 +64,11 @@ func isIgnored(name string, ignores []string) (bool, string) {
 	return false, ""
 }
 
-// HandleObjectRequestはフォルダの内容を一覧表示します。
+//==============================================================================================================//
+// 関数：HandleObjectRequest
+//
+// フォルダの内容を一覧表示します。
+//==============================================================================================================//
 func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig, indexTmpl *template.Template, folderTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		requestedPath := getRequestedPath(r)
@@ -103,6 +116,14 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 		firstFolder := pathParts[0]
 		log.Printf("Object: ルートパス以外のリクエスト処理 リクエストパス: '%s'", requestedPath)
 
+		var queryOption string
+		if r.Method == http.MethodGet {
+			queryParams := r.URL.Query()
+			queryOption = queryParams.Get("option")
+		}
+
+
+
 		if resolvedPath, ok := resolvedFolders[firstFolder]; ok {
 			log.Printf("Object: ルートパス以外のリクエスト処理 ルートパス: '%s'", resolvedPath)
 			fullPath = resolvedPath
@@ -111,6 +132,49 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 				fullPath = filepath.Join(resolvedPath, subPath)
 			}
 			
+
+			// 古いタイプのファイルがあったら置換する ///////////////////////////////////
+			_, errX := os.Stat(filepath.Join(fullPath,"__option_R2L__"))
+			if errX == nil {
+				log.Printf("Object: 古いオプションファイルの置換: '%s'", filepath.Join(fullPath,"__option_R2L__"))
+				_ = os.Remove(filepath.Join(fullPath,"__option_R2L__"))
+				setFileContent (filepath.Join(fullPath,"__option__"), "R2L")
+			}
+			_, errX = os.Stat(filepath.Join(fullPath,"__option_360VR__"))
+			if errX == nil {
+				log.Printf("Object: 古いオプションファイルの置換: '%s'", filepath.Join(fullPath,"__option_R2L__"))
+				_ = os.Remove(filepath.Join(fullPath,"__option_360VR__"))
+				setFileContent (filepath.Join(fullPath,"__option__"), "360VR")
+			}
+			///////////////////////////////////////////////////////////////////////
+
+
+			var optionType string
+			var optionName string
+			if queryOption != "" {
+				log.Printf("Object: クエリーリクエスト: '%s'", queryOption)
+				optionImageScroll (fullPath, queryOption) 
+				fmt.Fprintf(w, "option=%s", queryOption)
+				return
+			} else {	
+				optionType = getFileContent (filepath.Join(fullPath,"__option__"))
+				if optionType != "" {
+					log.Printf("Object: オプション: %s", optionType)
+				}
+				
+				if optionType == "L2R" {
+					optionName = "➡️"
+				} else if optionType == "R2L" {
+					optionName = "⬅️"
+				} else if optionType == "U2D" {
+					optionName = "⬇️"
+				} else if optionType == "360VR" {
+					optionName = "🥽"
+				} else {
+					optionName = "➡️"
+				}
+			}
+
 			info, err := os.Stat(fullPath)
 			if err != nil || !info.IsDir() {
 				isImage := isImageFile(fullPath)
@@ -262,6 +326,8 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 				WS_Link:		r.URL.Path,
 				WS_ParentPath:	parentPath,
 				WS_Objects:		combinedList,
+				WS_OptionType:	optionType,
+				WS_OptionName:	optionName,
 			}
 
 			//テンプレートでリスト表示
@@ -283,7 +349,11 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 	}
 }
 
-// formatSizeはバイト単位のサイズを読みやすい形式に変換します。
+//==============================================================================================================//
+// 関数：formatSize
+//
+// 渡されたバイト単位のサイズを人間が読みやすい文字列に変換します。
+//==============================================================================================================//
 func formatSize(size int64) string {
 	if size < 1024 {
 		return fmt.Sprintf("%d B", size)
@@ -332,4 +402,73 @@ func resolveAlias(path string) (string, error) {
 
 	log.Printf("Object: エイリアス解決パス: '%s'", originPath)
 	return originPath, nil
+}
+
+// オプションのリクエストを処理する
+func optionImageScroll (folderPath string, option string) {
+
+	log.Printf("Object: Rest request: option='%s' path='%s' ", option, folderPath)
+	
+	// オプションファイルを設定する
+	filePath := filepath.Join(folderPath,"__option__")
+	if option == "L2R" {
+		_, err := os.Stat(filePath)
+		if err == nil {
+			err = os.Remove(filePath)
+			if err != nil {
+				// 削除中にエラーが発生した場合
+				log.Printf("ファイルの削除中にエラーが発生しました: %v", err)
+				return
+			}
+		}
+	} else {
+		setFileContent (filePath, option)
+	}
+	return
+
+}
+
+//==============================================================================================================//
+// 関数：setFileContent
+//
+//	ファイルに渡された内容を書き込む。
+//	ファイルが無いときは、ファイルを作成してから書き込む。
+//==============================================================================================================//
+func setFileContent (filePath string, contentText string) {
+
+	// 書き込む内容をバイトスライスに変換
+	data := []byte(contentText)
+
+	// os.WriteFileは、ファイルが存在すれば内容を上書きし、
+	// 存在しなければ指定されたパーミッション(0666)で新規作成する（読み込み：4、書き込み：2、実行：1）
+	err := os.WriteFile(filePath, data, 0666)
+	if err != nil {
+		log.Printf("Object: ファイルの書き込み中にエラーが発生しました: %v\n", err)
+		return
+	}
+
+	// 処理結果の確認 (ファイルが存在したか新規作成されたかに関わらず成功)
+	log.Printf("Object: ファイル '%s' の内容が正常にセットされました。\n", filePath)
+
+	// 新規作成されたか上書きされたかを区別したい場合は、os.Statで事前に確認が必要です。
+	// ただし、単に内容を「セット」したい場合はos.WriteFileだけで十分です。
+}
+
+
+//==============================================================================================================//
+// 関数：getFileContent
+//
+//	ファイルの内容を読み込んで返す。
+//	ファイルが無いときは "" を返す
+//==============================================================================================================//
+func getFileContent (filePath string) (string) {
+
+	// ファイル全体を読み込む
+	contentText, err := os.ReadFile(filePath)
+	if err != nil {
+		return ""
+	} else {
+		return string(contentText)
+	}
+
 }

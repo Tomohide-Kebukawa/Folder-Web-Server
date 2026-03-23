@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{.WS_Title}}</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #333;
+            font-family: Arial, sans-serif;
+            color: white;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .scroll-container {
+            width: 100%;
+            height: 100%;
+            overflow-x: hidden;
+            overflow-y: scroll;
+            display: flex;
+            /* Added for top-to-down scrolling */
+            flex-direction: column;
+            align-items: center;
+            scroll-snap-type: y mandatory;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        .image-slide {
+            flex: 0 0 100%;
+            width: 100%;
+            height: auto;
+            display: block;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .image-slide img {
+            width: 100%;
+            height: auto;
+            display: block;
+            object-fit: contain;
+        }
+
+        .nav-button {
+            position: absolute;
+            transform: translateY(-50%);
+            background-color: rgba(0, 0, 0, 0.5);
+            color: white;
+            border: none;
+            padding: 15px;
+            cursor: pointer;
+            z-index: 10;
+            font-size: 24px;
+            user-select: none;
+            border-radius: 50%;
+            transition: opacity 0.5s ease-in-out;
+            opacity: 1;
+        }
+        
+        .nav-button:hover {
+            background-color: rgba(0, 0, 0, 0.8);
+        }
+
+        #prevButton {
+            /* 前へボタンを上に配置 */
+            right: 0;
+            top: 160px;
+            left: 0;
+            margin: auto;
+            width: 60px;
+            height: 60px;
+        }
+
+        #nextButton {
+            /* 次へボタンを下に配置 */
+            right: 0;
+            bottom: 5px;
+            left: 0;
+            margin: auto;
+            width: 60px;
+            height: 60px;
+       }
+
+        .header {
+            text-align: center;
+            padding: 10px;
+            background-color: rgba(0, 0, 0, 0.7);
+            position: absolute;
+            top: 0;
+            width: 100%;
+            box-sizing: border-box;
+            z-index: 20;
+            transition: opacity 0.5s ease-in-out;
+            opacity: 1;
+        }
+        .header a {
+            color: white;            
+        }
+
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1><span id="title">{{.WS_Title}}</span></h1>
+        <a id="return" href="./#{{.WS_Title}}">戻る</a>
+    </div>
+
+    <div class="scroll-container" id="scrollContainer">
+        {{range .WS_ImagePaths}}
+        <div id="{{.}}" class="image-slide">
+            <img src="{{.}}" alt="Image">
+        </div>
+        {{end}}
+    </div>
+    
+    <button id="prevButton" class="nav-button">↑</button>
+    <button id="nextButton" class="nav-button">↓</button>
+    
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const scrollContainer = document.getElementById('scrollContainer');
+            const images = document.querySelectorAll('.image-slide');
+            const currentIndex = {{.WS_CurrentIndex}};
+            const prevButton = document.getElementById('prevButton');
+            const nextButton = document.getElementById('nextButton');
+            const header = document.querySelector('.header');
+
+            let isUIHidden = false;
+
+            // 全画面表示を有効にする関数
+            const enterFullscreen = () => {
+                const docEl = document.documentElement;
+                if (docEl.requestFullscreen) {
+                    docEl.requestFullscreen();
+                } else if (docEl.mozRequestFullScreen) { /* Firefox */
+                    docEl.mozRequestFullScreen();
+                } else if (docEl.webkitRequestFullscreen) { /* Chrome, Safari and Opera */
+                    docEl.webkitRequestFullscreen();
+                } else if (docEl.msRequestFullscreen) { /* IE/Edge */
+                    docEl.msRequestFullscreen();
+                }
+            };
+            
+            // 全画面表示を解除する関数
+            const exitFullscreen = () => {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                } else if (document.mozCancelFullScreen) { /* Firefox */
+                    document.mozCancelFullScreen();
+                } else if (document.webkitExitFullscreen) { /* Chrome, Safari and Opera */
+                    document.webkitExitFullscreen();
+                } else if (document.msExitFullscreen) { /* IE/Edge */
+                    document.msExitFullscreen();
+                }
+            };
+
+            if (images.length > 0 && currentIndex >= 0) {
+                // `scrollIntoView`を使用して、右から左のレイアウトで選択された画像を適切に表示
+                images[currentIndex].scrollIntoView({ inline: 'end', behavior: 'auto' });
+            }
+
+            // UIを非表示にする関数
+            const hideUI = () => {
+                header.classList.add('hidden');
+                prevButton.classList.add('hidden');
+                nextButton.classList.add('hidden');
+                isUIHidden = true;
+            };
+
+            // UIを表示する関数
+            const showUI = () => {
+                header.classList.remove('hidden');
+                prevButton.classList.remove('hidden');
+                nextButton.classList.remove('hidden');
+                isUIHidden = false;
+            };
+
+            // クリック/タップでUIの表示を切り替える
+            document.body.addEventListener('click', (event) => {
+                // UIが非表示（全画面表示中）のときにクリックされた場合、UIを表示し全画面表示を解除する
+                if (isUIHidden) {
+                    showUI();
+                    exitFullscreen();
+                } else {
+                    // UIが表示されているときに、ヘッダーやボタン以外がクリックされた場合、UIを非表示にして全画面表示を試みる
+                    if (!event.target.closest('.header') && !event.target.closest('.nav-button')) {
+                        hideUI();
+                        enterFullscreen();
+                    }
+                }
+            });
+
+            // 現在の表示画像を特定し、そのインデックスを取得する
+            const getVisibleImageIndex = () => {
+                const scrollLeft = scrollContainer.scrollLeft;
+                const containerWidth = scrollContainer.offsetWidth;
+                return Math.round(Math.abs(scrollLeft / containerWidth));
+            };
+
+            // 次の画像へ進む（左へスクロール）
+            nextButton.addEventListener('click', () => {
+                const currentImageIndex = getVisibleImageIndex();
+                const nextImageIndex = currentImageIndex + 1;
+                
+                if (nextImageIndex < images.length) {
+                    images[nextImageIndex].scrollIntoView({ behavior: 'smooth' });
+                }
+                showUI();
+            });
+
+            // 前の画像へ戻る（右へスクロール）
+            prevButton.addEventListener('click', () => {
+                const currentImageIndex = getVisibleImageIndex();
+                const prevImageIndex = currentImageIndex - 1;
+                
+                if (prevImageIndex >= 0) {
+                    images[prevImageIndex].scrollIntoView({ behavior: 'smooth' });
+                }
+                showUI();
+            });
+            
+            // ボタンの表示状態を更新する関数
+            const updateButtons = () => {
+                const currentImageIndex = getVisibleImageIndex();
+
+                // 右から左のレイアウトなので、prevButtonは「右端」で非表示
+                prevButton.style.display = (currentImageIndex === 0) ? 'none' : 'block';
+                // nextButtonは「左端」で非表示
+                nextButton.style.display = (currentImageIndex === images.length - 1) ? 'none' : 'block';
+                
+                // タイトルの書き換え
+                document.getElementById("title").innerHTML="<span id=\"title\">"+images[currentImageIndex].id+"</span>"
+                // リンクの書き換え
+                document.getElementById("return").setAttribute('href', "./#"+images[currentImageIndex].id)
+           };
+
+            scrollContainer.addEventListener('scroll', updateButtons);
+            window.addEventListener('resize', updateButtons);
+            
+            updateButtons();
+            showUI(); // 最初の状態ではUIを表示
+        });
+    </script>
+</body>
+</html>

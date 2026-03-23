@@ -49,16 +49,45 @@
     </style>
 </head>
 <body>
+
     <div class="header">
         <h1>{{.WS_Title}}</h1>
     </div>
     <p>Path: {{.WS_Link}}</p>
+    <button  class="nav-item" id="modeBtn">Image scroll direction: {{.WS_OptionName}}</button>
     <ul>
-        <li><a href="../">上のフォルダーに移動</a></li>
+        <li><a href="../#{{.WS_Title}}">上のフォルダーに移動</a></li>
         {{range .WS_Objects}}
-        <li><a href="./{{.WS_Link}}"><img src="./{{.WS_IconPath}}" class="icon" alt="icon">{{.WS_Name}}</a></li>
-<!--        <li><a href="{{.WS_Link}}"><img src="./{{.WS_Name}}/.icon" class="icon" alt="icon">{{.WS_Name}}</a></li>-->
+        <li id="{{.WS_Name}}"><a href="./{{.WS_Link}}"><img src="./{{.WS_IconPath}}" class="icon" alt="icon">{{.WS_Name}}</a></li>
         {{end}}
     </ul>
+
+<script>
+// ====== モード切替 ======
+const modes = [
+  { name:"➡️" , option:"L2R" },
+  { name:"⬅️" , option:"R2L" },
+  { name:"⬇️" , option:"U2D" },
+  { name:"🥽" , option:"360VR" }
+];
+let modeIndex = 0;
+const modeBtn = document.getElementById('modeBtn');
+modeBtn.addEventListener('click', ()=>{
+    modeIndex = (modeIndex + 1) % modes.length;
+    const m = modes[modeIndex];  
+    const API_URL = './?option='+m.option
+    // ★★★ fetchを使ってGETリクエストを送信 ★★★
+    fetch(API_URL)
+        .then(response => {
+            // HTTPステータスが200番台（成功）でない場合、エラーをスロー
+            if (!response.ok) {
+                throw new Error(`HTTPエラー: ${response.status}`); 
+            }
+           // リクエストが成功したらボタンの表示をアップデートする
+             modeBtn.textContent = `Image scroll direction: ${m.name}`;
+        })
+    });
+</script>
+
 </body>
 </html>

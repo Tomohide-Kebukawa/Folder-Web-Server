@@ -23,9 +23,11 @@ import (
 	"github.com/google/uuid"
 )
 
-
+//==============================================================================================================//
+// 関数：HandleImageRequest
 // HandleImageRequestは画像ビューアのHTMLを返します。
-func HandleImageRequest(resolvedFolders map[string]string, config *ServerConfig, imageTmpl *template.Template, imageR2LTmpl *template.Template, image360vrTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
+//==============================================================================================================//
+func HandleImageRequest(resolvedFolders map[string]string, config *ServerConfig, imageTmpl *template.Template, imageR2LTmpl *template.Template, imageU2DTmpl *template.Template, image360vrTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		requestedPath := getRequestedPath(r)
 
@@ -68,14 +70,19 @@ func HandleImageRequest(resolvedFolders map[string]string, config *ServerConfig,
 						imageFileEntries = append(imageFileEntries, entry)
 					}
 				}
+				
+				// オプションの読み込み
+				imageOption:= getFileContent (filepath.Join(parentDir,"__option__"))
+				if imageOption != "" {
+					log.Printf("オプション: %s", imageOption)
+				}
 
-				_, errR2L	:= os.Stat(filepath.Join(parentDir, "__option_R2L__"))
-				_, err360vr	:= os.Stat(filepath.Join(parentDir, "__option_360VR__"))
-
+				// フォルダーにある画像ファイルのリスト作成
 				sort.Slice(imageFileEntries, func(i, j int) bool {
 					return imageFileEntries[i].Name() < imageFileEntries[j].Name()
 				})
 
+				// 画像ファイルのリストから表示に必要な構造体を生成
 				var imagePaths []string
 				currentIndex := -1
 				for idx, entry := range imageFileEntries {
@@ -98,14 +105,21 @@ func HandleImageRequest(resolvedFolders map[string]string, config *ServerConfig,
 				}
 
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				if errR2L == nil {
+				if imageOption == "R2L" {
 					if err := imageR2LTmpl.Execute(w, imageData); err != nil {
 						log.Printf("テンプレートの実行に失敗しました: %v", err)
 						w.Header().Set("Content-Type", "text/html; charset=utf-8")
 						w.WriteHeader(http.StatusInternalServerError)
 						err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
 					}
-				} else if err360vr == nil {
+				} else if  imageOption == "U2D" {
+					if err := imageU2DTmpl.Execute(w, imageData); err != nil {
+						log.Printf("テンプレートの実行に失敗しました: %v", err)
+						w.Header().Set("Content-Type", "text/html; charset=utf-8")
+						w.WriteHeader(http.StatusInternalServerError)
+						err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
+					}
+				} else if  imageOption == "360VR" {
 					if err := image360vrTmpl.Execute(w, imageData); err != nil {
 						log.Printf("テンプレートの実行に失敗しました: %v", err)
 						w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -133,9 +147,13 @@ func HandleImageRequest(resolvedFolders map[string]string, config *ServerConfig,
 
 
 
-// resizeAndSaveWithUUID は、指定された画像をリサイズし、
+//==============================================================================================================//
+// 関数：imageResize
+// 指定された画像をリサイズして小さくする。
+//
 // UUIDをファイル名として指定のフォルダに保存します。
 // 成功した場合は新しいファイルのフルパスを返します。
+//==============================================================================================================//
 func imageResize(inputPath string, size int, config *ServerConfig) (string, error) {
 
 	// 作業用フォルダー
@@ -176,8 +194,14 @@ func imageResize(inputPath string, size int, config *ServerConfig) (string, erro
 	return outputPath, nil
 }
 
+
+
+//==============================================================================================================//
+// 関数：imageResize
+//
 // getImageProperties はsipsコマンドを実行し、画像情報をマップで返します。
 // 失敗した場合はnilとエラーを返します。
+//==============================================================================================================//
 func imageProperties(filePath string) (map[string]string, error) {
 	// sips -g all [ファイルパス] コマンドを構築
 	cmd := exec.Command("sips", "-g", "all", filePath)
