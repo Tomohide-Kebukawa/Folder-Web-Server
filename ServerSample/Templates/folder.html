@@ -58,7 +58,7 @@
     <ul>
         <li><a href="../#{{.WS_Title}}">上のフォルダーに移動</a></li>
         {{range .WS_Objects}}
-        <li id="{{.WS_Name}}"><a href="./{{.WS_Link}}"><img src="./{{.WS_IconPath}}" class="icon" alt="icon">{{.WS_Name}}</a></li>
+        <li id="{{.WS_Name}}"><a href="./{{.WS_Link}}"><img src="{{if .WS_IconURL}}{{.WS_IconURL}}{{else}}./{{.WS_IconPath}}{{end}}"{{if .WS_IconURL}} data-icon-fallback="./{{.WS_IconPath}}" onerror="this.onerror = null; this.src = this.dataset.iconFallback"{{end}} class="icon" alt="icon">{{.WS_Name}}</a></li>
         {{end}}
     </ul>
 

@@ -69,7 +69,7 @@ func isIgnored(name string, ignores []string) (bool, string) {
 //
 // フォルダの内容を一覧表示します。
 //==============================================================================================================//
-func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig, indexTmpl *template.Template, folderTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
+func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig, icons *IconCache, indexTmpl *template.Template, folderTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		requestedPath := getRequestedPath(r)
 
@@ -180,6 +180,7 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 				isImage := isImageFile(fullPath)
 				resolvedAlias, errAlias:= resolveAlias(fullPath) // エイリアスのときはオリジナルのパスが返る
 				if isImage {
+					w.Header().Set("Cache-Control", "max-age="+strconv.Itoa(max(0, config.Config.Server.ImageMaxAge)))
 					props, err := imageProperties(fullPath)
 					if err != nil {
 						log.Printf("Object: 画像のプロパティ取得に失敗しました: %v", err)
@@ -303,6 +304,9 @@ func HandleObjectRequest(resolvedFolders map[string]string, config *ServerConfig
 			var combinedList []WS_FileEntry
 			combinedList = append(combinedList, dirList...)
 			combinedList = append(combinedList, fileList...)
+			// 相対URLなら、リバースプロキシが付けた公開パスの接頭辞を保持できる。
+			iconURLPrefix := strings.Repeat("../", strings.Count(strings.TrimPrefix(r.URL.Path, "/"), "/"))
+			icons.populateFolderIconURLs(r.Context(), fullPath, iconURLPrefix, combinedList)
 
 			// フォルダとファイルをまとめてソート
 			sort.Slice(combinedList, func(i, j int) bool {

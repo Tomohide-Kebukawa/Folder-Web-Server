@@ -23,8 +23,13 @@ func main() {
 	}
 
 	var config internal.ServerConfig
+	config.Config.Server.ImageMaxAge = 604800 // 未指定時は7日間（秒）
+	config.Config.Server.IconCacheMaxEntries = 100
 	if err := json.Unmarshal(configFile, &config); err != nil {
 		log.Fatalf("JSONのパースに失敗しました: %v", err)
+	}
+	if config.Config.Server.IconCacheMaxEntries < 0 {
+		log.Fatal("config.server.iconCacheMaxEntries は0以上で指定してください")
 	}
 
 	// テンプレートファイルをパースします。
@@ -71,13 +76,16 @@ func main() {
 	resolvedFolders := internal.ResolveFolders(config.Folders)
 
 	// HTTPハンドラを設定します。
-	http.HandleFunc("/icon/", internal.HandleIconRequest(resolvedFolders, &config, err404Tmpl))
+	icons := internal.NewIconCache(config.Config.Server.IconCacheMaxEntries)
+	iconHandler := internal.HandleIconRequest(resolvedFolders, &config, icons, err404Tmpl)
+	objectHandler := internal.HandleObjectRequest(resolvedFolders, &config, icons, indexTmpl, folderTmpl, err404Tmpl)
+	http.HandleFunc("/icon/", iconHandler)
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		requestedPath := getRequestedPath(r)
 
 		// .iconで終わるリクエストはicon.goのハンドラにリダイレクト
 		if strings.HasSuffix(requestedPath, ".icon") {
-			internal.HandleIconRequest(resolvedFolders, &config, err404Tmpl)(w, r)
+			iconHandler(w, r)
 			return
 		}
 
@@ -119,7 +127,7 @@ func main() {
 
 
 		// それ以外のすべてのリクエストはobject.goのハンドラに渡す
-		internal.HandleObjectRequest(resolvedFolders, &config, indexTmpl, folderTmpl, err404Tmpl)(w, r)
+		objectHandler(w, r)
 	})
 
 	// Webサーバーを起動します。

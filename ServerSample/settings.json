@@ -1,11 +1,16 @@
 {
 	"config": {
-		"server": { "port": 8080 },
+		"server": {
+			"port": 8080,
+			"imageMaxAge": 604800,
+			"iconCacheMaxEntries": 100
+		},
 		"templates": {
 			"index":		"./Templates/index.html",
 			"folder":		"./Templates/folder.html",
 			"image":		"./Templates/image.html",
 			"imageR2L":		"./Templates/imageR2L.html",
+			"imageU2D":		"./Templates/imageU2D.html",
             "image360VR":	"./Templates/image360VR.html",
             "movie":		"./Templates/movie.html",
             "markdown":		"./Templates/markdown.html",

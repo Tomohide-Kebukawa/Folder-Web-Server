@@ -21,6 +21,8 @@ type ServerConfig struct {
 	Config struct {
 		Server struct {
 			Port int `json:"port"`
+			ImageMaxAge int `json:"imageMaxAge"` // 画像のキャッシュ時間（秒）
+			IconCacheMaxEntries int `json:"iconCacheMaxEntries"`
 		} `json:"server"`
 		Templates map[string]string `json:"templates"`
 		Temporary string
@@ -44,6 +46,7 @@ type WS_FileEntry struct {
 	WS_IsMovie		bool
 	WS_IsImage		bool
 	WS_IconPath		template.URL
+	WS_IconURL		template.URL
 }
 
 // FolderDataはフォルダテンプレートに渡されるデータを定義します。

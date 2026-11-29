@@ -32,17 +32,25 @@ Finderでアイコンをカスタムアイコンにしている場合も、同�
 
 ## 設定ファイル
 
-setting.jsonの例
+`settings.json` の例
 
 ```json
 {
 	"config": {
-		"server": { "port": 9999 },
+		"server": {
+			"port": 9999,
+			"iconCacheMaxEntries": 100
+		},
 		"templates": {
 			"index": "./Templates/index.html",
 			"folder": "./Templates/folder.html",
 			"image": "./Templates/image.html",
-			"imageR2L": "./Templates/imageR2L.html"
+			"imageR2L": "./Templates/imageR2L.html",
+			"imageU2D": "./Templates/imageU2D.html",
+			"image360VR": "./Templates/image360VR.html",
+			"movie": "./Templates/movie.html",
+			"markdown": "./Templates/markdown.html",
+			"404": "./Templates/404.html"
 		}
 	},
 	"folders": [
@@ -106,7 +114,7 @@ folderで表示されたオブジェクトリストから画像がクリック�
 ファイルとフォルダーのアイコンは、Finderと同じに見えるようにする。
 そのために、アイコンを取り出すCLIラッパーをSwiftで作成した。
 
-> [Project getIcon](./Project/Project_getIcon)
+> [getIcon のソースと利用方法](./Project_swift/README.md)
 
 呼び出しは次のように行う。
 
@@ -115,9 +123,18 @@ getIcon <フルパス> <iconサイズ>
 ```
 
 iconサイズは省略可能。
-省略時にはデフォルトサイズの24になる。
+省略時は32になります。
 
 返される値は、当該パスのアイコンをサイズで示した正方形の`png`に変換した画像を`Base64`でエンコードした文字列。
+
+### アイコンのキャッシュ
+
+サーバーは `getIcon` の出力をPNGに戻し、PNGのバイト列のMD5を使って `/icon/<md5>.png` で配信します。配布テンプレートは一覧HTMLの `img src` にこのアイコンへの相対URLを出力します。リバースプロキシの配下で公開する場合も、公開パスの接頭辞を保ったままアイコンを取得できます。同じPNGを使うファイルやフォルダーは、同じ画像とキャッシュを共有します。一覧の初回表示では、HTMLを返す前にアイコンを取得します。
+
+- `config.server.iconCacheMaxEntries` は、サーバー全体でメモリに保持するアイコンの種類数の上限です。未指定時は100、`0`で無効になります。設定はサーバーの起動時に読み込み、再起動するとキャッシュは空になります。
+- 上限に達して新しい種類を保存する際は、サーバーが最後にリクエストを受けた時刻が最も古い画像を削除します。ブラウザー内のキャッシュだけで表示された場合、この時刻は更新されません。ハッシュ付きURLのブラウザーキャッシュ時間は `config.server.imageMaxAge`（秒）で設定します。
+- ハッシュの画像が削除された場合は、取得元を記録していれば再取得します。配布テンプレートは画像を読み込めなかった場合に元の `.icon` URLで再試行します。カスタムテンプレートでも、`WS_IconURL` にハッシュ付きURL、従来の `WS_IconPath` に相対 `.icon` パスが入ります。キャッシュを無効にした場合やアイコン取得に失敗した場合は `WS_IconURL` が空になるため、`WS_IconPath` を使用してください。
+- 同じ取得元のアイコンは、ファイル情報に変更がなければ最大1分間再利用します。Finderでアイコンを変更すると、次回以降の取得時に新しいPNGのハッシュが使われます。
 
 ## Goファイル構成
 
