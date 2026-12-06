@@ -22,6 +22,7 @@ type ServerConfig struct {
 		Server struct {
 			Port int `json:"port"`
 			DLNAEnabled bool `json:"dlnaEnabled"`
+			MoviePlayback MoviePlaybackConfig `json:"moviePlayback"`
 			ImageMaxAge int `json:"imageMaxAge"` // 画像のキャッシュ時間（秒）
 			IconCacheMaxEntries int `json:"iconCacheMaxEntries"`
 		} `json:"server"`
@@ -83,6 +84,8 @@ type VideoTemplateData struct {
 	WS_Title	string
 	WS_Link		string
 	WS_BaseURL	template.URL
+	WS_DirectType string
+	WS_HLSPlayerURL string
 }
 
 
@@ -102,9 +105,17 @@ func getRequestedPath(r *http.Request) string {
 var movieMIMETypes = map[string]string{
 	".avi":  "video/x-msvideo",
 	".flv":  "video/x-flv",
+	".m4v":  "video/mp4",
+	".m2ts": "video/mp2t",
 	".mkv":  "video/x-matroska",
 	".mov":  "video/quicktime",
+	".mpeg": "video/mpeg",
+	".mpg":  "video/mpeg",
 	".mp4":  "video/mp4",
+	".ogg":  "video/ogg",
+	".ogv":  "video/ogg",
+	".swf":  "application/x-shockwave-flash",
+	".ts":   "video/mp2t",
 	".webm": "video/webm",
 	".wmv":  "video/x-ms-wmv",
 }

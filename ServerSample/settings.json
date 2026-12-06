@@ -4,7 +4,12 @@
 			"port": 8080,
 			"dlnaEnabled": false,
 			"imageMaxAge": 604800,
-			"iconCacheMaxEntries": 100
+			"iconCacheMaxEntries": 100,
+			"moviePlayback": {
+				"audioLanguages": ["ja", "en"],
+				"subtitleLanguages": ["ja", "en"],
+				"subtitles": "whenAudioLanguageDiffers"
+			}
 		},
 		"templates": {
 			"index":		"./Templates/index.html",

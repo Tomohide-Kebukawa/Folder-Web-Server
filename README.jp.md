@@ -72,6 +72,25 @@ Finderでアイコンをカスタムアイコンにしている場合も、同�
 
 最初に表示されるフォルダーの指定は、おすすめは絶対パスでの指定ですが、相対パスでも動作可能。
 
+## ブラウザーで動画を再生する
+
+フォルダー一覧の動画を開くと、動画ページで再生できる。サーバー側に `ffmpeg` と `ffprobe` があれば、必要に応じて HLS に変換しながら配信できる。音声や字幕の選択には、動画に含まれるトラックの言語情報を使用する。ブラウザーでの HLS 再生には同梱の [hls.js](https://github.com/video-dev/hls.js/tree/v1.6.15) を使用する。
+
+`settings.json` の `config.server.moviePlayback` に優先順を指定できる。省略時は次の設定が適用される。
+
+```json
+{
+  "audioLanguages": ["ja", "en"],
+  "subtitleLanguages": ["ja", "en"],
+  "subtitles": "whenAudioLanguageDiffers"
+}
+```
+
+- 日本語音声があれば日本語で再生し、字幕を表示しない。日本語音声がなく英語音声があれば、英語音声と日本語字幕を選ぶ。日本語字幕がなければ英語字幕を選ぶ。
+- `audioLanguages` と `subtitleLanguages` は左から順に優先する。音声がどの言語にも一致しないときは既定または先頭の音声を再生する。字幕がどの言語にも一致しないときは、字幕なしで開始する。
+- `subtitles` は、優先する先頭の音声言語と異なるときだけ表示する `whenAudioLanguageDiffers`、常に優先字幕を表示する `always`、初期表示を無効にする `off` を指定できる。
+- 動画ページで音声と字幕の設定を変更できる。音声や画像字幕を切り替えると先頭から再生する。テキスト字幕は再生位置を維持して切り替えられる。
+
 ## VLCで動画を再生する（DLNA / UPnP）
 
 1. サーバーの `settings.json` で `config.server.dlnaEnabled` を `true` にして、サーバーを再起動する。既定値は `false`。

@@ -1,168 +1,213 @@
-// movie.go
-//
-// 動画ファイルがリクエストされたときは動画プレイヤーで再生
-//
-
 package internal
 
 import (
+	"context"
 	"html/template"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
-
-	"fmt"
-	"io"
 )
 
-func HandleMovieFFmpeg(w http.ResponseWriter, r *http.Request, filePath string, config *ServerConfig) {
+const moviePageSuffix = ".movie.html"
 
-	// ffmpeg コマンド
-	cmd := exec.Command("ffmpeg",
-		"-i", filePath,
-		"-c:v", "libx264",
-		"-f", "mp4",
-		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
-		"pipe:1")
-
-	// 標準出力のパイプを取得
-	stdout, err := cmd.StdoutPipe()
+func openMovie(folders map[string]string, ignores []string, moviePath string) (*os.File, os.FileInfo, error) {
+	folder, relative, ok := strings.Cut(strings.TrimPrefix(moviePath, "/"), "/")
+	rootPath, shared := folders[folder]
+	if !ok || !shared || !IsMovieFile(relative) {
+		return nil, nil, os.ErrNotExist
+	}
+	for _, component := range strings.Split(relative, "/") {
+		if ignored, _ := isIgnored(component, ignores); ignored || component == "" {
+			return nil, nil, os.ErrNotExist
+		}
+	}
+	root, err := os.OpenRoot(rootPath)
 	if err != nil {
-		log.Println("Movie: StdoutPipe error:", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
+		return nil, nil, err
 	}
+	defer root.Close()
 
-	// HTTPレスポンスヘッダーの設定
-	w.Header().Set("Content-Type", "video/mp4")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Transfer-Encoding", "chunked")
-
-	// FFmpegプロセスを開始
-	if err := cmd.Start(); err != nil {
-		log.Println("Movie: ffmpeg Start error:", err)
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
+	// Reject non-regular files before opening them, including a FIFO.
+	info, err := root.Stat(relative)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, nil, os.ErrNotExist
 	}
-
-	// パイプから読み込んだデータを直接HTTPレスポンスに書き込み
-	_, err = io.Copy(w, stdout)
+	file, err := root.Open(relative)
 	if err != nil {
-		log.Println("Movie: io.Copy error:", err)
-		// エラーハンドリングは必要に応じて
+		return nil, nil, err
 	}
-
-	// プロセスの終了を待機し、リソースを解放
-	if err := cmd.Wait(); err != nil {
-		log.Println("Movie: ffmpeg Wait error:", err)
-	}
-
-	fmt.Println("Movie: Streaming complete.")
+	return file, info, nil
 }
 
+// Address app-wide playback assets from a movie's directory so a reverse
+// proxy can mount the server below an arbitrary public path.
+func movieRootURL(moviePath string) string {
+	return strings.Repeat("../", strings.Count(strings.TrimPrefix(moviePath, "/"), "/"))
+}
 
-
-
-// HandleMoviePageは動画再生ページをレンダリングします。
-func HandleMoviePage(resolvedFolders map[string]string, config *ServerConfig, movieTmpl *template.Template, err404Tmpl *template.Template) http.HandlerFunc {
+func HandleMoviePage(folders map[string]string, config *ServerConfig, movieTmpl, notFoundTmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		requestedPath := getRequestedPath(r)
-
-		log.Printf("Movie: 動画再生ページ: '%s'", requestedPath)
-
-		// 元の動画ファイルパスを取得するために.movie.htmlを削除
-		originalPath := strings.TrimSuffix(requestedPath, ".movie.html")
-
-		// URLエンコードされた元のファイル名を取得
-		originalFileName := filepath.Base(originalPath)
-
-		// リンク生成のために親フォルダのパスを取得
-		parentURL := filepath.Dir(r.URL.Path)
-		if parentURL == "." {
-			parentURL = ""
+		moviePath := strings.TrimSuffix(r.URL.Path, moviePageSuffix)
+		file, _, err := openMovie(folders, config.Ignores, moviePath)
+		if err != nil {
+			movieNotFound(w, r, notFoundTmpl)
+			return
 		}
-		parentURL = "/" + url.PathEscape(parentURL) + "/"
+		file.Close()
 
-		// テンプレートに渡すデータを作成
-		imageData := VideoTemplateData{
-			WS_Title:   originalFileName,
-			WS_Link:    "/" + originalPath,
-			WS_BaseURL: template.URL(parentURL),
+		filename := path.Base(moviePath)
+		data := VideoTemplateData{
+			WS_Title:        filename,
+			WS_Link:         (&url.URL{Path: "./" + filename}).EscapedPath(),
+			WS_BaseURL:      template.URL((&url.URL{Path: "./", Fragment: filename}).String()),
+			WS_HLSPlayerURL: movieRootURL(moviePath) + strings.TrimPrefix(movieStreamPrefix, "/") + "hls.light.min.js",
+		}
+		if mime := movieMIME(moviePath); mime == "video/mp4" || mime == "video/webm" {
+			data.WS_DirectType = mime
 		}
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := movieTmpl.Execute(w, imageData); err != nil {
-			log.Printf("Movie: テンプレートの実行に失敗しました: %v", err)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusInternalServerError)
-			err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
+		if err := movieTmpl.Execute(w, data); err != nil {
+			log.Printf("Movie: render player: %v", err)
 		}
 	}
 }
 
-// HandleMovieStreamingは動画ファイルをMP4に変換してストリーミングする
-func HandleMovieStreaming(resolvedFolders map[string]string, config *ServerConfig, err404Tmpl *template.Template) http.HandlerFunc {
+func movieNotFound(w http.ResponseWriter, r *http.Request, tmpl *template.Template) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	if err := tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path}); err != nil {
+		log.Printf("Movie: render 404: %v", err)
+	}
+}
+
+func HandleMovieStreaming(folders map[string]string, config *ServerConfig, streams *MovieStreams, notFoundTmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		
-		// リクエストパスの取り出し
-		requestedPath := getRequestedPath(r)
-		
-//		log.Printf("Movie: リクエスト受取: '%s'", requestedPath)
-		
-		// リクエストされたファイルパスを得る
-		var fullPath string
-//		pathParts := strings.Split(requestedPath, string(os.PathSeparator))
-		pathParts := strings.Split(requestedPath, "/") // フォルダー階層お名称を配列化
-		firstFolder := pathParts[0] //最初の階層を取り出す
-		if resolvedPath, ok := resolvedFolders[firstFolder]; ok { //最初の階層がFoldersで設定されたフォルダー群にあるか調べる
-			fullPath = resolvedPath // リクエストされたフォルダーのパス
-			// 残りのフォルダー階層を繋げてリクエストされたファイルの絶対パスを得る
-			if len(pathParts) > 1 {
-				subPath := filepath.Join(pathParts[1:]...)
-				fullPath = filepath.Join(resolvedPath, subPath)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
+			w.Header().Set("Allow", "GET, HEAD, POST")
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		file, info, err := openMovie(folders, config.Ignores, r.URL.Path)
+		if err != nil {
+			movieNotFound(w, r, notFoundTmpl)
+			return
+		}
+		if r.Method == http.MethodPost {
+			// Require a JSON request so a cross-origin HTML form cannot start a conversion.
+			if r.URL.Query().Get("movie") != "hls" || r.Header.Get("Content-Type") != "application/json" {
+				file.Close()
+				http.Error(w, "Invalid stream request", http.StatusBadRequest)
+				return
+			}
+			streams.start(w, r, file)
+			return
+		}
+		defer file.Close()
+		if r.Method == http.MethodGet {
+			switch r.URL.Query().Get("movie") {
+			case "tracks":
+				serveMovieTracks(w, r, file, config.Config.Server.MoviePlayback)
+				return
+			case "subtitle":
+				serveMovieSubtitle(w, r, file)
+				return
 			}
 		}
-		
-		// リクエストされたファイルの情報
-		fileInfo, fileErr := os.Stat(fullPath)
 
-		// SWFは変換して送信			
-		if strings.HasSuffix(strings.ToLower(fullPath), ".swf") {
-			log.Printf("Movie: SWFファイルの送信: '%s'", fullPath)
-			HandleMovieFFmpeg(w, r, fullPath, config)
+		mime := movieMIME(r.URL.Path)
+		if mime == "video/mp4" || mime == "video/webm" {
+			w.Header().Set("Content-Type", mime)
+			http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 			return
 		}
 
-		// ファイルが存在しないときは404を返す
-		if fileErr != nil || !fileInfo.Mode().IsRegular() || !IsMovieFile(fullPath) {
-			log.Printf("Movie: 404: '%s'", fullPath)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusNotFound)
-			err404Tmpl.Execute(w, NotFoundData{WS_Link: r.URL.Path})
-			return
-		}
+		// Keep the fragmented MP4 response used by existing links and templates.
+		serveMovieMP4(w, r, file)
+	}
+}
 
-		// MP4はそのまま送信			
-		if strings.HasSuffix(strings.ToLower(fullPath), ".mp4") {
-			log.Printf("Movie: MP4ファイルの送信: '%s'", fullPath)
-			http.ServeFile(w, r, fullPath)
-			return
+func movieExecutable(name string) string {
+	if executable, err := exec.LookPath(name); err == nil {
+		return executable
+	}
+	if runtime.GOOS == "darwin" {
+		for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"} {
+			executable := filepath.Join(dir, name)
+			if _, err := exec.LookPath(executable); err == nil {
+				return executable
+			}
 		}
+	}
+	return ""
+}
 
-		// webmはそのまま送信			
-		if strings.HasSuffix(strings.ToLower(fullPath), ".webm") {
-			log.Printf("Movie: webmファイルの送信: '%s'", fullPath)
-			http.ServeFile(w, r, fullPath)
-			return
+// Pass the already-open local file to FFmpeg as a seekable descriptor.
+func movieCommand(ctx context.Context, executable string, file *os.File, options ...string) *exec.Cmd {
+	input := []string{
+		"-protocol_whitelist", "file",
+		"-format_whitelist", "avi,asf,flv,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mpeg,mpegts,ogg,swf",
+		"-i", "/dev/fd/3",
+	}
+	cmd := exec.CommandContext(ctx, executable, append(input, options...)...)
+	cmd.ExtraFiles = []*os.File{file}
+	return cmd
+}
+
+func serveMovieMP4(w http.ResponseWriter, r *http.Request, file *os.File) {
+	executable := movieExecutable("ffmpeg")
+	if executable == "" {
+		http.Error(w, "FFmpeg is not available", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Type", "video/mp4")
+		return
+	}
+
+	cmd := movieCommand(r.Context(), executable, file,
+		"-map", "0:V:0", "-map", "0:a:0?",
+		"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+		"-c:a", "aac", "-ac", "2",
+		"-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+		"-frag_duration", "2000000", "pipe:1")
+	output, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		log.Printf("Movie: start FFmpeg: %v", err)
+		http.Error(w, "Could not start FFmpeg", http.StatusBadGateway)
+		return
+	}
+
+	buf := make([]byte, 32*1024)
+	n, err := output.Read(buf)
+	if n == 0 {
+		_ = cmd.Wait()
+		http.Error(w, "Could not convert this video", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp4")
+	controller := http.NewResponseController(w)
+	for n > 0 {
+		if _, writeErr := w.Write(buf[:n]); writeErr != nil || controller.Flush() != nil {
+			_ = cmd.Process.Kill()
+			break
 		}
-
-		// その他のファイルはMP4に変換して送信
-		log.Printf("Movie: MP4に変換して送信: '%s'", requestedPath)
-		HandleMovieFFmpeg(w, r, fullPath, config)
-			
+		if err != nil {
+			break
+		}
+		n, err = output.Read(buf)
+	}
+	if err := cmd.Wait(); err != nil && r.Context().Err() == nil {
+		log.Printf("Movie: FFmpeg: %v", err)
 	}
 }

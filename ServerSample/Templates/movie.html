@@ -39,6 +39,22 @@
             color: #ffffff;
             border-bottom: 1px solid #333;
         }
+        .track-controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            padding: 12px;
+        }
+        .track-controls[hidden] { display: none; }
+        select, button {
+            font: inherit;
+        }
+        #playback-status:not(:empty) {
+            padding: 0 12px;
+        }
+        .retry {
+            margin: 0 12px 12px;
+        }
         .back-link {
             display: block;
             margin-top: 20px;
@@ -55,19 +71,219 @@
 <body>
     <div class="video-container">
         <div class="title-bar">{{.WS_Title}}</div>
-        <video controls autoplay muted playsinline loop>
-            <source src="{{.WS_Link}}" type="video/mp4" >
+        <video controls autoplay muted playsinline loop data-source="{{.WS_Link}}" data-type="{{.WS_DirectType}}">
             お使いのブラウザは動画タグをサポートしていません。
         </video>
+        <div class="track-controls" id="tracks" hidden>
+            <label id="audio-control" hidden>音声 <select id="audio"></select></label>
+            <label id="subtitle-control" hidden>字幕 <select id="subtitle"></select></label>
+        </div>
+        <p id="playback-status" role="status"></p>
+        <button class="retry" id="retry" type="button" hidden>再試行</button>
     </div>
-    <a href="./#{{.WS_Title}}" class="back-link">← フォルダに戻る</a>
+    <a href="{{.WS_BaseURL}}" class="back-link">← フォルダに戻る</a>
+    <script defer src="{{.WS_HLSPlayerURL}}"></script>
     <script>
-        // ウィンドウが閉じられる直前にWebサーバーに通知
-        window.addEventListener('beforeunload', function(event) {
-            const url = '.?action=exitPage';
-            navigator.sendBeacon(url, null); // navigator.sendBeacon() を使用してGETリクエストを送信
+        window.addEventListener('DOMContentLoaded', async () => {
+            const video = document.querySelector('video');
+            const audio = document.querySelector('#audio');
+            const subtitle = document.querySelector('#subtitle');
+            const status = document.querySelector('#playback-status');
+            const retry = document.querySelector('#retry');
+            const languageNames = Intl.DisplayNames ? new Intl.DisplayNames('ja', {type: 'language'}) : null;
+            let hls;
+            let stream;
+            let heartbeat;
+            let request;
+            let sourceMode;
+            let tracksUnavailable = false;
+            let burnTrack = '';
+            let audioTracks = [];
+            let subtitleTracks = [];
+
+            function endpoint(movie, parameters = {}) {
+                const url = new URL(video.dataset.source, location.href);
+                url.search = new URLSearchParams({movie, ...parameters}).toString();
+                return url;
+            }
+
+            function selectedSubtitle() {
+                return subtitleTracks.find(track => String(track.index) === subtitle.value);
+            }
+
+            function trackName(track, i) {
+                let language = '';
+                if (track.language && track.language !== 'und') {
+                    try {
+                        language = languageNames?.of(track.language) || track.language;
+                    } catch {
+                        language = track.language;
+                    }
+                }
+                const parts = [language, track.title].filter(Boolean);
+                if (!parts.length) parts.push(`トラック ${i + 1}`);
+                if (track.codec) parts.push(track.codec);
+                if (track.forced) parts.push('強制字幕');
+                if (track.image) parts.push('画像字幕');
+                return parts.join(' / ');
+            }
+
+            function stopStream() {
+                request?.abort();
+                hls?.destroy();
+                hls = undefined;
+                clearInterval(heartbeat);
+                if (stream) {
+                    fetch(stream, {method: 'DELETE', keepalive: true}).catch(() => {});
+                    stream = undefined;
+                }
+            }
+
+            function showError(message) {
+                sourceMode = 'error';
+                status.textContent = message;
+                retry.hidden = false;
+            }
+
+            function updateTextSubtitle() {
+                video.querySelector('track')?.remove();
+                const selected = selectedSubtitle();
+                if (!selected || selected.image) return;
+                const track = document.createElement('track');
+                track.kind = 'subtitles';
+                track.label = trackName(selected, subtitleTracks.indexOf(selected));
+                track.srclang = selected.language || 'und';
+                track.src = endpoint('subtitle', {track: selected.index});
+                track.default = true;
+                track.addEventListener('error', () => {
+                    status.textContent = '字幕を読み込めませんでした。';
+                });
+                video.append(track);
+                track.track.mode = 'showing';
+            }
+
+            async function start(forceHLS = false) {
+                sourceMode = 'loading';
+                stopStream();
+                const current = new AbortController();
+                request = current;
+                video.removeAttribute('src');
+                video.querySelector('track')?.remove();
+                video.load();
+                retry.hidden = true;
+                const selected = selectedSubtitle();
+                burnTrack = selected?.image ? String(selected.index) : '';
+
+                const mime = video.dataset.type;
+                const audioCodec = audioTracks[0]?.codec;
+                const directAudio = !audioCodec || (mime === 'video/mp4' && audioCodec === 'aac')
+                    || (mime === 'video/webm' && ['opus', 'vorbis'].includes(audioCodec));
+                if (!forceHLS && audioTracks.length <= 1 && !burnTrack && directAudio
+                        && mime && video.canPlayType(mime)) {
+                    sourceMode = 'direct';
+                    status.textContent = tracksUnavailable ? '音声・字幕トラック情報を取得できませんでした。' : '';
+                    video.src = video.dataset.source;
+                    updateTextSubtitle();
+                    return;
+                }
+
+                const useHLS = window.Hls?.isSupported();
+                if (!useHLS && !video.canPlayType('application/vnd.apple.mpegurl')) {
+                    showError('このブラウザでは変換した動画を再生できません。');
+                    return;
+                }
+                status.textContent = '再生できる形式に変換しています…';
+                try {
+                    const response = await fetch(endpoint('hls', {audio: audio.value, burn: burnTrack}), {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        signal: current.signal,
+                    });
+                    if (!response.ok) {
+                        const text = response.headers.get('Content-Type')?.startsWith('text/plain')
+                            ? (await response.text()).trim() : '';
+                        throw new Error(text || `動画を読み込めませんでした（HTTP ${response.status}）。`);
+                    }
+                    const playback = await response.json();
+                    playback.stream = new URL(playback.stream, response.url).href;
+                    playback.playlist = new URL(playback.playlist, response.url).href;
+                    if (current.signal.aborted) {
+                        fetch(playback.stream, {method: 'DELETE', keepalive: true}).catch(() => {});
+                        return;
+                    }
+                    stream = playback.stream;
+                    heartbeat = setInterval(() => {
+                        fetch(playback.playlist, {method: 'HEAD', cache: 'no-store'}).catch(() => {});
+                    }, 60000);
+                    sourceMode = 'hls';
+                    if (useHLS) {
+                        hls = new Hls({startPosition: 0, liveDurationInfinity: false});
+                        hls.on(Hls.Events.ERROR, (_, error) => {
+                            if (error.fatal && !current.signal.aborted) {
+                                showError('動画の変換または再生が中断されました。');
+                                stopStream();
+                            }
+                        });
+                        hls.attachMedia(video);
+                        hls.loadSource(playback.playlist);
+                    } else {
+                        video.src = playback.playlist;
+                    }
+                    updateTextSubtitle();
+                } catch (error) {
+                    if (!current.signal.aborted) showError(error.message || '動画を再生できませんでした。');
+                }
+            }
+
+            video.addEventListener('loadedmetadata', () => {
+                if (sourceMode === 'hls') status.textContent = '';
+            });
+            video.addEventListener('error', () => {
+                if (sourceMode === 'direct') {
+                    start(true);
+                } else if (sourceMode === 'hls') {
+                    showError('動画の変換または再生が中断されました。');
+                    stopStream();
+                }
+            });
+            retry.addEventListener('click', () => start(true));
+            audio.addEventListener('change', () => start(true));
+            subtitle.addEventListener('change', () => {
+                if (burnTrack || selectedSubtitle()?.image) start(true);
+                else updateTextSubtitle();
+            });
+            window.addEventListener('pagehide', event => {
+                if (!event.persisted) stopStream();
+            });
+            window.addEventListener('pageshow', event => {
+                if (event.persisted && sourceMode === 'hls') {
+                    fetch(`${stream}/index.m3u8`, {method: 'HEAD', cache: 'no-store'})
+                        .then(response => { if (!response.ok) start(true); })
+                        .catch(() => {});
+                }
+            });
+
+            try {
+                const response = await fetch(endpoint('tracks'));
+                if (!response.ok) throw new Error();
+                const info = await response.json();
+                audioTracks = info.audio;
+                subtitleTracks = info.subtitles;
+                audioTracks.forEach((track, index) => audio.add(new Option(trackName(track, index), track.index)));
+                subtitle.add(new Option('なし', ''));
+                subtitleTracks.forEach((track, index) => subtitle.add(new Option(trackName(track, index), track.index)));
+                audio.value = info.audioDefault ?? '';
+                subtitle.value = info.subtitleDefault ?? '';
+                document.querySelector('#audio-control').hidden = audioTracks.length < 2;
+                document.querySelector('#subtitle-control').hidden = !subtitleTracks.length;
+                if (audioTracks.length > 1 || subtitleTracks.length) {
+                    document.querySelector('#tracks').hidden = false;
+                }
+            } catch {
+                tracksUnavailable = true;
+            }
+            await start();
         });
     </script>
 </body>
 </html>
-

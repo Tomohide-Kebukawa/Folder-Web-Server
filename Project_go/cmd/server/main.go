@@ -80,6 +80,9 @@ func main() {
 	icons := internal.NewIconCache(config.Config.Server.IconCacheMaxEntries)
 	iconHandler := internal.HandleIconRequest(resolvedFolders, &config, icons, err404Tmpl)
 	objectHandler := internal.HandleObjectRequest(resolvedFolders, &config, icons, indexTmpl, folderTmpl, err404Tmpl)
+	movieStreams := internal.NewMovieStreams(http.DefaultServeMux)
+	moviePage := internal.HandleMoviePage(resolvedFolders, &config, movieTmpl, err404Tmpl)
+	movieStreaming := internal.HandleMovieStreaming(resolvedFolders, &config, movieStreams, err404Tmpl)
 	http.HandleFunc("/icon/", iconHandler)
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		requestedPath := getRequestedPath(r)
@@ -96,27 +99,12 @@ func main() {
 			return
 		}
 
-		// .movie.htmlで終わるリクエストはmovie.goのハンドラにリダイレクト
-		if strings.HasSuffix(requestedPath, ".movie.html") {
-			internal.HandleMoviePage(resolvedFolders, &config, movieTmpl, err404Tmpl)(w, r)
+		if strings.HasSuffix(r.URL.Path, ".movie.html") {
+			moviePage(w, r)
 			return
 		}
-		
-		// .htmlで終わらない動画ファイルへのリクエストはmovie.goのハンドラにリダイレクト
-		if !strings.HasSuffix(requestedPath, ".html") && internal.IsMovieFile(requestedPath) {
-			internal.HandleMovieStreaming(resolvedFolders, &config, err404Tmpl)(w, r)
-			return
-		}
-
-		// hls/で始まるリクエストはmovie.goのハンドラにリダイレクト（これは現在無い仕様のはず）
-		if strings.HasPrefix(requestedPath, "hls/") {
-			internal.HandleMovieStreaming(resolvedFolders, &config, err404Tmpl)(w, r)
-			return
-		}
-
-		// .sfwで終わるリクエストはmovie.goのハンドラにリダイレクト
-		if strings.HasSuffix(strings.ToLower(requestedPath), ".swf") {
-			internal.HandleMovieStreaming(resolvedFolders, &config, err404Tmpl)(w, r)
+		if internal.IsMovieFile(r.URL.Path) {
+			movieStreaming(w, r)
 			return
 		}
 
