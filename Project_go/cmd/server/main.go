@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -133,7 +134,14 @@ func main() {
 	// Webサーバーを起動します。
 	port := fmt.Sprintf(":%d", config.Config.Server.Port)
 	fmt.Printf("Web Server Start (port:%s)...\n", port)
-	log.Fatal(http.ListenAndServe(port, nil))
+	listener, err := net.Listen("tcp", port)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if config.Config.Server.DLNAEnabled {
+		internal.StartDLNA(http.DefaultServeMux, listener.Addr().(*net.TCPAddr).Port, resolvedFolders, config.Ignores)
+	}
+	log.Fatal(http.Serve(listener, nil))
 }
 
 // getRequestedPathはリクエストされたパスを正規化し、セキュリティ上の問題を回避します。

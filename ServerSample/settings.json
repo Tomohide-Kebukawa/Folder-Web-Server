@@ -2,6 +2,7 @@
 	"config": {
 		"server": {
 			"port": 8080,
+			"dlnaEnabled": false,
 			"imageMaxAge": 604800,
 			"iconCacheMaxEntries": 100
 		},

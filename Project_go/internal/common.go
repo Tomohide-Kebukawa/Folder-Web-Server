@@ -21,6 +21,7 @@ type ServerConfig struct {
 	Config struct {
 		Server struct {
 			Port int `json:"port"`
+			DLNAEnabled bool `json:"dlnaEnabled"`
 			ImageMaxAge int `json:"imageMaxAge"` // 画像のキャッシュ時間（秒）
 			IconCacheMaxEntries int `json:"iconCacheMaxEntries"`
 		} `json:"server"`
@@ -98,11 +99,23 @@ func getRequestedPath(r *http.Request) string {
 	return path
 }
 
+var movieMIMETypes = map[string]string{
+	".avi":  "video/x-msvideo",
+	".flv":  "video/x-flv",
+	".mkv":  "video/x-matroska",
+	".mov":  "video/quicktime",
+	".mp4":  "video/mp4",
+	".webm": "video/webm",
+	".wmv":  "video/x-ms-wmv",
+}
+
 // IsMovieFileはファイルが動画ファイルであるかどうかをチェックします。
 func IsMovieFile(path string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	// 一般的に使用される動画拡張子をチェック
-	return ext == ".mkv" || ext == ".mov" || ext == ".avi" || ext == ".webm" || ext == ".mp4" || ext == ".wmv" || ext == ".flv"
+	return movieMIME(path) != ""
+}
+
+func movieMIME(path string) string {
+	return movieMIMETypes[strings.ToLower(filepath.Ext(path))]
 }
 
 // isImageFileはファイルが画像ファイルであるかどうかをチェックします。
