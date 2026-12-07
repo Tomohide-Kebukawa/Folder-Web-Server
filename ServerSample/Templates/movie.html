@@ -82,10 +82,39 @@
         <button class="retry" id="retry" type="button" hidden>再試行</button>
     </div>
     <a href="{{.WS_BaseURL}}" class="back-link">← フォルダに戻る</a>
-    <script defer src="{{.WS_HLSPlayerURL}}"></script>
+    <script id="hls-player" defer src="{{.WS_HLSPlayerURL}}"></script>
     <script>
+        function rememberVideoVolume(video) {
+            const cookieName = 'folderWebServerMovieVolume';
+            const hlsScript = document.querySelector('#hls-player');
+            const cookiePath = new URL('../', hlsScript.src).pathname;
+            const secure = location.protocol === 'https:' ? '; Secure' : '';
+            const cookie = document.cookie.split(';').map(entry => entry.trim())
+                .find(entry => entry.startsWith(cookieName + '='));
+            const saved = cookie?.slice(cookieName.length + 1);
+            if (saved) {
+                const [level, muted, ...extra] = saved.split(':');
+                const volume = Number(level);
+                if (level && Number.isFinite(volume) && volume >= 0 && volume <= 1
+                        && (muted === '0' || muted === '1') && extra.length === 0) {
+                    video.volume = volume;
+                    video.muted = muted === '1';
+                }
+            }
+
+            const currentVolume = () => `${video.volume}:${Number(video.muted)}`;
+            let lastVolume = currentVolume();
+            video.addEventListener('volumechange', () => {
+                const volume = currentVolume();
+                if (volume === lastVolume) return;
+                lastVolume = volume;
+                document.cookie = `${cookieName}=${volume}; Path=${cookiePath}; Max-Age=31536000; SameSite=Lax${secure}`;
+            });
+        }
+
         window.addEventListener('DOMContentLoaded', async () => {
             const video = document.querySelector('video');
+            rememberVideoVolume(video);
             const audio = document.querySelector('#audio');
             const subtitle = document.querySelector('#subtitle');
             const status = document.querySelector('#playback-status');
