@@ -16,18 +16,26 @@ import (
 
 const moviePageSuffix = ".movie.html"
 
-func openMovie(folders map[string]string, ignores []string, moviePath string) (*os.File, os.FileInfo, error) {
+func openMovieRoot(folders map[string]string, ignores []string, moviePath string) (*os.Root, string, error) {
 	folder, relative, ok := strings.Cut(strings.TrimPrefix(moviePath, "/"), "/")
 	rootPath, shared := folders[folder]
 	if !ok || !shared || !IsMovieFile(relative) {
-		return nil, nil, os.ErrNotExist
+		return nil, "", os.ErrNotExist
 	}
 	for _, component := range strings.Split(relative, "/") {
 		if ignored, _ := isIgnored(component, ignores); ignored || component == "" {
-			return nil, nil, os.ErrNotExist
+			return nil, "", os.ErrNotExist
 		}
 	}
 	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return root, relative, nil
+}
+
+func openMovie(folders map[string]string, ignores []string, moviePath string) (*os.File, os.FileInfo, error) {
+	root, relative, err := openMovieRoot(folders, ignores, moviePath)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,17 +114,18 @@ func HandleMovieStreaming(folders map[string]string, config *ServerConfig, strea
 				http.Error(w, "Invalid stream request", http.StatusBadRequest)
 				return
 			}
-			streams.start(w, r, file)
+			streams.start(w, r, file, config.Config.Server.MoviePlayback.WorkDirectory)
 			return
 		}
 		defer file.Close()
 		if r.Method == http.MethodGet {
+			sidecars := movieSidecars{folders: folders, ignores: config.Ignores, moviePath: r.URL.Path}
 			switch r.URL.Query().Get("movie") {
 			case "tracks":
-				serveMovieTracks(w, r, file, config.Config.Server.MoviePlayback)
+				serveMovieTracks(w, r, file, config.Config.Server.MoviePlayback, sidecars)
 				return
 			case "subtitle":
-				serveMovieSubtitle(w, r, file)
+				serveMovieSubtitle(w, r, file, sidecars)
 				return
 			}
 		}

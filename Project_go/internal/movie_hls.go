@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -67,7 +68,7 @@ func NewMovieStreams(mux *http.ServeMux) *MovieStreams {
 	return streams
 }
 
-func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.File) {
+func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.File, workDirectory string) {
 	executable := movieExecutable("ffmpeg")
 	if executable == "" {
 		file.Close()
@@ -75,20 +76,37 @@ func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.Fi
 		return
 	}
 	probe, _ := probeMovie(r.Context(), file)
-	audio, ok := probe.selectTrack(r.URL.Query().Get("audio"), "audio")
-	subtitle, subtitleOK := probe.selectTrack(r.URL.Query().Get("burn"), "subtitle")
+	query := r.URL.Query()
+	position, valid := parseMoviePosition(query.Get("start"))
+	duration := probe.duration()
+	if !valid || (duration > 0 && position.Seconds() >= duration) {
+		file.Close()
+		http.Error(w, "再生位置が正しくありません。", http.StatusBadRequest)
+		return
+	}
+	audio, ok := probe.selectTrack(query.Get("audio"), "audio")
+	subtitle, subtitleOK := probe.selectTrack(query.Get("burn"), "subtitle")
 	if !ok || !subtitleOK || (subtitle != nil && !subtitle.imageSubtitle()) {
 		file.Close()
 		http.Error(w, "指定した音声または字幕トラックを利用できません。", http.StatusBadRequest)
 		return
 	}
-	id := uuid.NewString()
-	dir, err := os.MkdirTemp("", "folder-web-movie-")
+	if workDirectory != "" {
+		if err := os.MkdirAll(workDirectory, 0700); err != nil {
+			file.Close()
+			log.Printf("Movie: create work directory: %v", err)
+			http.Error(w, "設定された動画用の作業フォルダーを作成できません。", http.StatusInternalServerError)
+			return
+		}
+	}
+	dir, err := os.MkdirTemp(workDirectory, "folder-web-movie-")
 	if err != nil {
 		file.Close()
-		http.Error(w, "一時フォルダーを作成できません。", http.StatusInternalServerError)
+		log.Printf("Movie: create stream directory: %v", err)
+		http.Error(w, "動画変換用の一時フォルダーを作成できません。", http.StatusInternalServerError)
 		return
 	}
+	id := uuid.NewString()
 	ctx, cancel := context.WithCancel(context.Background())
 	stream := &movieStream{dir: dir, cancel: cancel, done: make(chan struct{}), lastUsed: time.Now()}
 
@@ -107,7 +125,7 @@ func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.Fi
 	go func() {
 		defer close(stream.done)
 		defer file.Close()
-		stream.err = stream.encode(ctx, executable, probe, file, audio, subtitle)
+		stream.err = stream.encode(ctx, executable, probe, file, audio, subtitle, position)
 		if stream.err != nil && ctx.Err() == nil {
 			log.Printf("Movie: HLS conversion: %v", stream.err)
 		}
@@ -124,7 +142,11 @@ func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.Fi
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			streamURL := movieRootURL(r.URL.Path) + strings.TrimPrefix(movieStreamPrefix, "/") + id
-			_ = json.NewEncoder(w).Encode(map[string]string{"stream": streamURL, "playlist": streamURL + "/index.m3u8"})
+			_ = json.NewEncoder(w).Encode(struct {
+				Stream   string  `json:"stream"`
+				Playlist string  `json:"playlist"`
+				Start    float64 `json:"start"`
+			}{streamURL, streamURL + "/index.m3u8", position.Seconds()})
 			return
 		}
 		select {
@@ -150,9 +172,9 @@ func (s *MovieStreams) start(w http.ResponseWriter, r *http.Request, file *os.Fi
 	}
 }
 
-func (stream *movieStream) encode(ctx context.Context, executable string, probe movieProbe, file *os.File, audio, subtitle *movieTrack) error {
+func (stream *movieStream) encode(ctx context.Context, executable string, probe movieProbe, file *os.File, audio, subtitle *movieTrack, position time.Duration) error {
 	encoders := []string{"h264_videotoolbox", "libx264"}
-	if video := probe.firstVideo(); subtitle == nil && video != nil && video.Codec == "h264" &&
+	if video := probe.firstVideo(); position == 0 && subtitle == nil && video != nil && video.Codec == "h264" &&
 		video.PixelFormat == "yuv420p" && video.Width <= 1920 && video.Height <= 1080 && video.Level > 0 && video.Level <= 42 {
 		encoders = append([]string{"copy"}, encoders...)
 	}
@@ -164,9 +186,28 @@ func (stream *movieStream) encode(ctx context.Context, executable string, probe 
 		if _, err := file.Seek(0, 0); err != nil {
 			return err
 		}
-		// Limit the rate at which the temporary HLS files are generated.
-		cmd := movieCommand(ctx, executable, file, movieHLSOptions(stream.dir, encoder, audio, subtitle)...)
-		cmd.Args = append([]string{cmd.Args[0], "-nostdin", "-v", "error", "-readrate", "2"}, cmd.Args[1:]...)
+		// Decode a little before the target when burning bitmap subtitles so
+		// an already-visible subtitle can be carried into the new segment.
+		preroll := time.Duration(0)
+		if subtitle != nil {
+			preroll = min(position, 10*time.Second)
+		}
+		formatTime := func(value time.Duration) string {
+			return strconv.FormatFloat(value.Seconds(), 'f', 3, 64)
+		}
+		input := []string{"-nostdin", "-v", "error", "-readrate", "2"}
+		if preroll > 0 {
+			input = append(input, "-readrate_initial_burst", formatTime(preroll+2*time.Second))
+		}
+		if seek := position - preroll; seek > 0 {
+			input = append(input, "-ss", formatTime(seek))
+		}
+		options := movieHLSOptions(stream.dir, encoder, audio, subtitle, position > 0)
+		if preroll > 0 {
+			options = append([]string{"-ss", formatTime(preroll)}, options...)
+		}
+		cmd := movieCommand(ctx, executable, file, options...)
+		cmd.Args = append(append([]string{cmd.Args[0]}, input...), cmd.Args[1:]...)
 		cmd.Stderr = os.Stderr
 		lastError = cmd.Run()
 		if lastError == nil {
@@ -180,7 +221,7 @@ func (stream *movieStream) encode(ctx context.Context, executable string, probe 
 	return lastError
 }
 
-func movieHLSOptions(dir, encoder string, audio, subtitle *movieTrack) []string {
+func movieHLSOptions(dir, encoder string, audio, subtitle *movieTrack, seeking bool) []string {
 	const scale = "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
 	var options []string
 	if subtitle != nil {
@@ -208,7 +249,7 @@ func movieHLSOptions(dir, encoder string, audio, subtitle *movieTrack) []string 
 		options = append(options, "-pix_fmt", "yuv420p", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "16M",
 			"-force_key_frames", "expr:gte(t,n_forced*2)")
 	}
-	if audio != nil && audio.Codec == "aac" && audio.Profile == "LC" && audio.Channels <= 2 {
+	if !seeking && audio != nil && audio.Codec == "aac" && audio.Profile == "LC" && audio.Channels <= 2 {
 		options = append(options, "-c:a", "copy")
 	} else {
 		options = append(options, "-c:a", "aac", "-ac", "2", "-b:a", "160k")

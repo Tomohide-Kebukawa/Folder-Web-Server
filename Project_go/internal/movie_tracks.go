@@ -3,6 +3,7 @@ package internal
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 )
 
 type MoviePlaybackConfig struct {
+	WorkDirectory     string   `json:"workDirectory"`
 	AudioLanguages    []string `json:"audioLanguages"`
 	SubtitleLanguages []string `json:"subtitleLanguages"`
 	Subtitles         string   `json:"subtitles"`
@@ -20,10 +22,14 @@ type MoviePlaybackConfig struct {
 
 type movieProbe struct {
 	Streams []movieTrack `json:"streams"`
+	Format  struct {
+		Duration string `json:"duration"`
+	} `json:"format"`
 }
 
 type movieTrack struct {
 	Index       int    `json:"index"`
+	File        string `json:"-"`
 	Type        string `json:"codec_type"`
 	Codec       string `json:"codec_name"`
 	Profile     string `json:"profile"`
@@ -32,6 +38,7 @@ type movieTrack struct {
 	Height      int    `json:"height"`
 	Level       int    `json:"level"`
 	Channels    int    `json:"channels"`
+	Duration    string `json:"duration"`
 	Tags        struct {
 		Language string `json:"language"`
 		Title    string `json:"title"`
@@ -54,13 +61,28 @@ func probeMovie(parent context.Context, file *os.File) (movieProbe, error) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
-	cmd := movieCommand(ctx, executable, file, "-v", "error", "-show_streams", "-of", "json")
+	cmd := movieCommand(ctx, executable, file, "-v", "error", "-show_streams", "-show_format", "-of", "json")
 	output, err := cmd.Output()
 	if err != nil {
 		return probe, err
 	}
 	err = json.Unmarshal(output, &probe)
 	return probe, err
+}
+
+func (p movieProbe) duration() float64 {
+	if seconds, err := strconv.ParseFloat(p.Format.Duration, 64); err == nil && seconds > 0 && !math.IsInf(seconds, 0) {
+		return seconds
+	}
+	var duration float64
+	for _, track := range p.Streams {
+		if track.Type == "audio" || (track.Type == "video" && track.Disposition.AttachedPicture == 0) {
+			if seconds, err := strconv.ParseFloat(track.Duration, 64); err == nil && seconds > duration && !math.IsInf(seconds, 0) {
+				duration = seconds
+			}
+		}
+	}
+	return duration
 }
 
 func (t movieTrack) streamIndex() string { return strconv.Itoa(t.Index) }
@@ -81,6 +103,15 @@ func (t movieTrack) imageSubtitle() bool {
 	default:
 		return false
 	}
+}
+
+func (p movieProbe) hasSubtitles() bool {
+	for _, track := range p.Streams {
+		if track.Type == "subtitle" {
+			return true
+		}
+	}
+	return false
 }
 
 func (p movieProbe) firstVideo() *movieTrack {
@@ -154,6 +185,7 @@ func preferredMovieTrack(tracks []movieTrack, languages []string) *movieTrack {
 }
 
 type movieTrackOption struct {
+	File     string `json:"file,omitempty"`
 	Index    int    `json:"index"`
 	Language string `json:"language"`
 	Title    string `json:"title"`
@@ -166,7 +198,7 @@ func movieTrackOptions(tracks []movieTrack) []movieTrackOption {
 	options := make([]movieTrackOption, 0, len(tracks))
 	for _, track := range tracks {
 		options = append(options, movieTrackOption{
-			Index: track.Index, Language: movieLanguage(track.Tags.Language), Title: track.Tags.Title,
+			File: track.File, Index: track.Index, Language: movieLanguage(track.Tags.Language), Title: track.Tags.Title,
 			Codec: track.Codec, Image: track.imageSubtitle(), Forced: track.Disposition.Forced != 0,
 		})
 	}
@@ -204,7 +236,7 @@ func (settings MoviePlaybackConfig) selectTracks(audio, subtitles []movieTrack) 
 	return selectedAudio, selectedSubtitle
 }
 
-func serveMovieTracks(w http.ResponseWriter, r *http.Request, file *os.File, settings MoviePlaybackConfig) {
+func serveMovieTracks(w http.ResponseWriter, r *http.Request, file *os.File, settings MoviePlaybackConfig, sidecars movieSidecars) {
 	probe, err := probeMovie(r.Context(), file)
 	if err != nil {
 		http.Error(w, "音声・字幕トラックを取得できませんでした。", http.StatusServiceUnavailable)
@@ -219,15 +251,19 @@ func serveMovieTracks(w http.ResponseWriter, r *http.Request, file *os.File, set
 			subtitles = append(subtitles, track)
 		}
 	}
+	if !probe.hasSubtitles() {
+		subtitles = sidecars.tracks()
+	}
 	selectedAudio, selectedSubtitle := settings.selectTracks(audio, subtitles)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	result := struct {
 		Audio           []movieTrackOption `json:"audio"`
 		Subtitles       []movieTrackOption `json:"subtitles"`
+		Duration        float64            `json:"duration,omitempty"`
 		AudioDefault    *int               `json:"audioDefault"`
 		SubtitleDefault *int               `json:"subtitleDefault"`
-	}{Audio: movieTrackOptions(audio), Subtitles: movieTrackOptions(subtitles)}
+	}{Audio: movieTrackOptions(audio), Subtitles: movieTrackOptions(subtitles), Duration: probe.duration()}
 	if selectedAudio != nil {
 		result.AudioDefault = &selectedAudio.Index
 	}
@@ -237,10 +273,23 @@ func serveMovieTracks(w http.ResponseWriter, r *http.Request, file *os.File, set
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-func serveMovieSubtitle(w http.ResponseWriter, r *http.Request, file *os.File) {
+func serveMovieSubtitle(w http.ResponseWriter, r *http.Request, file *os.File, sidecars movieSidecars) {
+	position, valid := parseMoviePosition(r.URL.Query().Get("start"))
+	if !valid {
+		http.Error(w, "再生位置が正しくありません。", http.StatusBadRequest)
+		return
+	}
 	probe, err := probeMovie(r.Context(), file)
 	if err != nil {
 		http.Error(w, "字幕トラックを取得できませんでした。", http.StatusServiceUnavailable)
+		return
+	}
+	if name := r.URL.Query().Get("srt"); name != "" {
+		if probe.hasSubtitles() {
+			http.NotFound(w, r)
+			return
+		}
+		sidecars.serve(w, r, name, position)
 		return
 	}
 	track, ok := probe.selectTrack(r.URL.Query().Get("track"), "subtitle")
@@ -265,7 +314,14 @@ func serveMovieSubtitle(w http.ResponseWriter, r *http.Request, file *os.File) {
 		http.Error(w, "字幕を変換できませんでした。", http.StatusBadGateway)
 		return
 	}
+	writeMovieSubtitle(w, subtitle, position)
+}
+
+func writeMovieSubtitle(w http.ResponseWriter, subtitle []byte, position time.Duration) {
 	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if position > 0 {
+		subtitle = shiftMovieSubtitles(subtitle, position)
+	}
 	_, _ = w.Write(subtitle)
 }

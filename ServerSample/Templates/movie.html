@@ -39,6 +39,26 @@
             color: #ffffff;
             border-bottom: 1px solid #333;
         }
+        .movie-timeline {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 12px;
+        }
+        .movie-timeline[hidden] { display: none; }
+        .movie-timeline input {
+            flex: 1;
+            min-width: 0;
+        }
+        .movie-timeline output {
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        video[data-full-timeline]::-webkit-media-controls-timeline,
+        video[data-full-timeline]::-webkit-media-controls-current-time-display,
+        video[data-full-timeline]::-webkit-media-controls-time-remaining-display {
+            display: none;
+        }
         .track-controls {
             display: flex;
             flex-wrap: wrap;
@@ -74,6 +94,10 @@
         <video controls autoplay muted playsinline loop data-source="{{.WS_Link}}" data-type="{{.WS_DirectType}}">
             お使いのブラウザは動画タグをサポートしていません。
         </video>
+        <div class="movie-timeline" id="movie-timeline" hidden>
+            <input id="movie-position" type="range" min="0" step="any" value="0" aria-label="動画全体の再生位置">
+            <output id="movie-time" for="movie-position"></output>
+        </div>
         <div class="track-controls" id="tracks" hidden>
             <label id="audio-control" hidden>音声 <select id="audio"></select></label>
             <label id="subtitle-control" hidden>字幕 <select id="subtitle"></select></label>
@@ -119,6 +143,9 @@
             const subtitle = document.querySelector('#subtitle');
             const status = document.querySelector('#playback-status');
             const retry = document.querySelector('#retry');
+            const timeline = document.querySelector('#movie-timeline');
+            const positionBar = document.querySelector('#movie-position');
+            const timeLabel = document.querySelector('#movie-time');
             const languageNames = Intl.DisplayNames ? new Intl.DisplayNames('ja', {type: 'language'}) : null;
             let hls;
             let stream;
@@ -129,6 +156,62 @@
             let burnTrack = '';
             let audioTracks = [];
             let subtitleTracks = [];
+
+            let duration = 0;
+            let sessionStart = 0;
+            let publishedEnd = 0;
+            let scrubTarget = null;
+            let seekTimer;
+            let cleanup = Promise.resolve();
+
+            function displayTime(seconds) {
+                const whole = Math.floor(seconds);
+                const hours = Math.floor(whole / 3600);
+                const minutes = String(Math.floor(whole / 60) % 60).padStart(2, '0');
+                const remainder = String(whole % 60).padStart(2, '0');
+                return hours ? `${hours}:${minutes}:${remainder}` : `${minutes}:${remainder}`;
+            }
+
+            function moviePosition() {
+                if (sourceMode === 'loading' || sourceMode === 'error') return sessionStart;
+                return sessionStart + video.currentTime;
+            }
+
+            function updateTimeline() {
+                if (timeline.hidden) return;
+                const position = Math.min(duration, Math.max(0, scrubTarget ?? moviePosition()));
+                if (scrubTarget === null) positionBar.value = position;
+                const text = `${displayTime(position)} / ${displayTime(duration)}`;
+                timeLabel.value = text;
+                positionBar.setAttribute('aria-valuetext', text);
+            }
+
+            function seekMovie(position) {
+                const relative = position - sessionStart;
+                if (sourceMode === 'hls' && (!hls || relative < publishedEnd)) {
+                    const ranges = video.seekable;
+                    for (let i = 0; i < ranges.length; i++) {
+                        if (relative >= ranges.start(i) && relative < ranges.end(i)) {
+                            video.currentTime = relative;
+                            updateTimeline();
+                            return;
+                        }
+                    }
+                }
+                const resume = sourceMode === 'hls' && video.readyState > 0 ? !video.paused : video.autoplay;
+                start(true, position, resume);
+            }
+
+            function queueSeek() {
+                scrubTarget = positionBar.valueAsNumber;
+                updateTimeline();
+                clearTimeout(seekTimer);
+                seekTimer = setTimeout(() => {
+                    const selected = Math.max(0, Math.min(scrubTarget, duration - 0.1));
+                    scrubTarget = null;
+                    seekMovie(selected);
+                }, 180);
+            }
 
             function endpoint(movie, parameters = {}) {
                 const url = new URL(video.dataset.source, location.href);
@@ -163,14 +246,16 @@
                 hls = undefined;
                 clearInterval(heartbeat);
                 if (stream) {
-                    fetch(stream, {method: 'DELETE', keepalive: true}).catch(() => {});
+                    cleanup = fetch(stream, {method: 'DELETE', keepalive: true}).catch(() => {});
                     stream = undefined;
                 }
             }
 
             function showError(message) {
+                sessionStart = moviePosition();
                 sourceMode = 'error';
                 status.textContent = message;
+                updateTimeline();
                 retry.hidden = false;
             }
 
@@ -182,7 +267,8 @@
                 track.kind = 'subtitles';
                 track.label = trackName(selected, subtitleTracks.indexOf(selected));
                 track.srclang = selected.language || 'und';
-                track.src = endpoint('subtitle', {track: selected.index});
+                const source = selected.file ? {srt: selected.file} : {track: selected.index};
+                track.src = endpoint('subtitle', {...source, start: sessionStart.toFixed(3)});
                 track.default = true;
                 track.addEventListener('error', () => {
                     status.textContent = '字幕を読み込めませんでした。';
@@ -191,11 +277,17 @@
                 track.track.mode = 'showing';
             }
 
-            async function start(forceHLS = false) {
+            async function start(forceHLS = false, position = 0, resume = true) {
+                clearTimeout(seekTimer);
+                scrubTarget = null;
+                sessionStart = position;
+                publishedEnd = 0;
                 sourceMode = 'loading';
                 stopStream();
                 const current = new AbortController();
                 request = current;
+                video.autoplay = resume;
+                video.loop = position === 0;
                 video.removeAttribute('src');
                 video.querySelector('track')?.remove();
                 video.load();
@@ -210,20 +302,32 @@
                 if (!forceHLS && audioTracks.length <= 1 && !burnTrack && directAudio
                         && mime && video.canPlayType(mime)) {
                     sourceMode = 'direct';
+                    timeline.hidden = true;
+                    delete video.dataset.fullTimeline;
                     status.textContent = tracksUnavailable ? '音声・字幕トラック情報を取得できませんでした。' : '';
                     video.src = video.dataset.source;
                     updateTextSubtitle();
                     return;
                 }
 
+                timeline.hidden = !(duration > 0);
+                if (!timeline.hidden) {
+                    positionBar.max = duration;
+                    video.dataset.fullTimeline = '';
+                    updateTimeline();
+                }
                 const useHLS = window.Hls?.isSupported();
                 if (!useHLS && !video.canPlayType('application/vnd.apple.mpegurl')) {
                     showError('このブラウザでは変換した動画を再生できません。');
                     return;
                 }
-                status.textContent = '再生できる形式に変換しています…';
+                status.textContent = position > 0
+                    ? `${displayTime(position)} から変換しています…`
+                    : '再生できる形式に変換しています…';
                 try {
-                    const response = await fetch(endpoint('hls', {audio: audio.value, burn: burnTrack}), {
+                    await cleanup;
+                    if (current.signal.aborted) return;
+                    const response = await fetch(endpoint('hls', {audio: audio.value, burn: burnTrack, start: position.toFixed(3)}), {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         signal: current.signal,
@@ -241,12 +345,16 @@
                         return;
                     }
                     stream = playback.stream;
+                    sessionStart = playback.start ?? position;
                     heartbeat = setInterval(() => {
                         fetch(playback.playlist, {method: 'HEAD', cache: 'no-store'}).catch(() => {});
                     }, 60000);
                     sourceMode = 'hls';
                     if (useHLS) {
                         hls = new Hls({startPosition: 0, liveDurationInfinity: false});
+                        hls.on(Hls.Events.LEVEL_UPDATED, (_, {details}) => {
+                            publishedEnd = details.edge;
+                        });
                         hls.on(Hls.Events.ERROR, (_, error) => {
                             if (error.fatal && !current.signal.aborted) {
                                 showError('動画の変換または再生が中断されました。');
@@ -266,6 +374,24 @@
 
             video.addEventListener('loadedmetadata', () => {
                 if (sourceMode === 'hls') status.textContent = '';
+                updateTimeline();
+            });
+            video.addEventListener('timeupdate', updateTimeline);
+            video.addEventListener('ended', () => {
+                if (sourceMode === 'hls' && sessionStart > 0) start(true);
+            });
+            positionBar.addEventListener('input', () => {
+                clearTimeout(seekTimer);
+                scrubTarget = positionBar.valueAsNumber;
+                updateTimeline();
+            });
+            positionBar.addEventListener('change', queueSeek);
+            positionBar.addEventListener('keydown', event => {
+                const step = {ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5}[event.key];
+                if (!step) return;
+                event.preventDefault();
+                positionBar.value = positionBar.valueAsNumber + step;
+                queueSeek();
             });
             video.addEventListener('error', () => {
                 if (sourceMode === 'direct') {
@@ -275,7 +401,7 @@
                     stopStream();
                 }
             });
-            retry.addEventListener('click', () => start(true));
+            retry.addEventListener('click', () => start(true, sessionStart));
             audio.addEventListener('change', () => start(true));
             subtitle.addEventListener('change', () => {
                 if (burnTrack || selectedSubtitle()?.image) start(true);
@@ -287,7 +413,7 @@
             window.addEventListener('pageshow', event => {
                 if (event.persisted && sourceMode === 'hls') {
                     fetch(`${stream}/index.m3u8`, {method: 'HEAD', cache: 'no-store'})
-                        .then(response => { if (!response.ok) start(true); })
+                        .then(response => { if (!response.ok) start(true, moviePosition()); })
                         .catch(() => {});
                 }
             });
@@ -296,6 +422,7 @@
                 const response = await fetch(endpoint('tracks'));
                 if (!response.ok) throw new Error();
                 const info = await response.json();
+                duration = info.duration || 0;
                 audioTracks = info.audio;
                 subtitleTracks = info.subtitles;
                 audioTracks.forEach((track, index) => audio.add(new Option(trackName(track, index), track.index)));

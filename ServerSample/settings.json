@@ -6,6 +6,7 @@
 			"imageMaxAge": 604800,
 			"iconCacheMaxEntries": 100,
 			"moviePlayback": {
+				"workDirectory": "",
 				"audioLanguages": ["ja", "en"],
 				"subtitleLanguages": ["ja", "en"],
 				"subtitles": "whenAudioLanguageDiffers"

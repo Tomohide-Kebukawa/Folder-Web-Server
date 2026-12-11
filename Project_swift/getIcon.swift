@@ -20,10 +20,27 @@ private let maxAgentIconSize: Double = 4096
 private let maxRequestBytes = 32 * 1024
 private let maxResponseBytes = 16 * 1024 * 1024
 
+private func iconTarget(for fileURL: URL) -> URL {
+	var target = fileURL
+	var visitedPaths = Set<String>()
+	while true {
+		target = target.resolvingSymlinksInPath()
+		guard visitedPaths.insert(target.path).inserted else { return fileURL }
+		guard (try? target.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true else {
+			return target
+		}
+		guard let resolved = try? URL(resolvingAliasFileAt: target, options: [.withoutUI, .withoutMounting]),
+			  FileManager.default.fileExists(atPath: resolved.path) else {
+			return fileURL
+		}
+		target = resolved
+	}
+}
+
 private func quickLookIcon(for fileURL: URL, size: CGSize) -> Data? {
 	let generator = QLThumbnailGenerator.shared
 	let request = QLThumbnailGenerator.Request(
-		fileAt: fileURL, size: size, scale: scale, representationTypes: .icon
+		fileAt: iconTarget(for: fileURL), size: size, scale: scale, representationTypes: .icon
 	)
 	let finished = DispatchSemaphore(value: 0)
 	var result: Data?
@@ -49,8 +66,10 @@ private func pngData(from image: NSImage) -> Data? {
 	return bitmap.representation(using: .png, properties: [:])
 }
 
-private func standardIcon(for fileURL: URL, size: CGSize, isDirectory: Bool) -> Data? {
-	let type = isDirectory ? .folder : (try? fileURL.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? .item
+private func standardIcon(for fileURL: URL, size: CGSize) -> Data? {
+	let target = iconTarget(for: fileURL)
+	let values = try? target.resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
+	let type = values?.isDirectory == true ? .folder : values?.contentType ?? .item
 	let icon = NSWorkspace.shared.icon(for: type)
 	let image = NSImage(size: size, flipped: false) { rect in
 		icon.draw(in: rect)
@@ -231,8 +250,7 @@ guard let path = arguments.first else { usage() }
 
 let sizeValue = arguments.dropFirst().first.flatMap(Double.init) ?? 32
 let fileURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-var isDirectory: ObjCBool = false
-guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDirectory) else {
+guard FileManager.default.fileExists(atPath: fileURL.path) else {
 	fputs("Error: File does not exist at path: \(fileURL.path)\n", stderr)
 	exit(1)
 }
@@ -246,7 +264,7 @@ if let user, !user.isEmpty {
 	let requestedSize = sizeValue.isFinite && sizeValue > 0 ? min(max(sizeValue, 1), maxAgentIconSize) : 32
 	let request = IconRequest(path: fileURL.path, size: requestedSize)
 	let size = CGSize(width: requestedSize, height: requestedSize)
-	png = requestAgentIcon(request) ?? standardIcon(for: fileURL, size: size, isDirectory: isDirectory.boolValue)
+	png = requestAgentIcon(request) ?? standardIcon(for: fileURL, size: size)
 } else {
 	let size = sizeValue.isFinite ? sizeValue : 32
 	png = quickLookIcon(for: fileURL, size: CGSize(width: size, height: size))
